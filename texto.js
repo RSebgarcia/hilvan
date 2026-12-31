@@ -3,7 +3,9 @@
 const COMUNES = new Set(`a al algo algunas algunos allá allí ahora además antes aquel aquella aquellos así aunque aún ayer bajo bien bueno cada casi claro como cómo con contra cual cuál cuando cuándo cuanto cuánto de del desde después detrás donde dónde dos durante e el él ella ellas ellos en entonces entre era eran es esa esas ese eso esos esta está estaba están estas este esto estos estuvo fue fueron gracias ha había habían hacia hasta hay hoy igual la las le les lo los luego mañana más me mi mientras mis muy nada nadie ni ningún ninguna no nos nosotros nunca o otra otro para pero poco por porque primero pues que qué quien quién quienes quizá quizás se sé según ser si sí siempre sin sino sobre solo sólo son su sus sólo también tal tampoco tan tanto te ti todas todavía todo todos tras tres tu tú tus un una uno unas unos usted ustedes va vamos vení vos y ya yo mirá dijo preguntó capítulo parte escena prólogo epílogo adentro afuera arriba abajo cerca lejos alguien cualquiera ambos hubo tenía tuvo quiso pudo hola adiós perdón señor señora don doña dios`.split(/\s+/));
 const LUGAR = /^(puerto|punta|río|rio|calle|avenida|cerro|villa|monte|lago|laguna|isla|islas|bahía|valle|plaza|barrio|ciudad|san|santa|bajo|cabo|paso|estación|reino|bosque|camino|torre|castillo|casa|bar|hotel|hospital|estancia|provincia|costa|mar)$/i;
 const DECIR = /^(dijo|dice|preguntó|pregunta|contestó|contesta|respondió|responde|gritó|murmuró|susurró|pensó|piensa|miró|mira|sonrió|asintió|repitió|agregó|insistió|suspiró|se|le|sabía|quería|tenía|había|estaba)$/i;
-const TRATO = /^(don|doña|señor|señora|señorita|tío|tía|doctor|doctora|capitán|capitana|rey|reina|padre|madre|hermano|hermana|abuelo|abuela|profesor|profesora|fray|sor|lord|lady|con)$/i;
+const TRATO = /^(don|doña|señor|señora|señorita|tío|tía|doctor|doctora|capitán|capitana|rey|reina|padre|madre|hermano|hermana|abuelo|abuela|profesor|profesora|fray|sor|lord|lady|sir|míster|madame|maese|maestro|maestra|inspector|inspectora|comisario|sargento|teniente|coronel|general|comandante|caballero|duque|duquesa|conde|condesa|marqués|marquesa|príncipe|princesa|dama|patrón|patrona|juez|jueza|cura|papa|emperador|emperatriz)$/i;
+const ABREV = /^(sr|sra|srta|srs|sres|dr|dra|vd|vds|ud|uds|mr|mrs|ms|st|sta|sto|prof|profa|lic|ing|cap|gral|cnel|vmd|excmo|ilmo|\p{L})$/iu; // el punto que sigue no termina la frase
+const NADA = /^(norte|sur|este|oeste|sudeste|sudoeste|noreste|noroeste|sureste|suroeste|nordeste|poniente|levante|enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|setiembre|octubre|noviembre|diciembre|lunes|martes|miércoles|jueves|viernes|sábado|domingo|vuestra|vuestras|vuestro|merced|mercedes|excelencia|majestad|alteza|usía|santidad)$/i;
 const VERBO = /^(vino|fue|hizo|puso|trajo|supo|dijo|quiso|pudo|vio|dio|era|iba|sabe|dice|tiene|viene|llega|entra|sale|mira|.*(ó|aba|aban|aron|ieron|ían|mente))$/i;
 const escapa = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const mayus = w => /^\p{Lu}/u.test(w);
@@ -18,63 +20,70 @@ function buscador(entes) {
   return t => { const r = []; for (const m of t.matchAll(re)) r.push({ i: m.index, f: m.index + m[0].length, id: de.get(m[0]) }); return r; };
 }
 
-// Nombres propios que todavía no tienen ficha.
+// Nombres propios que todavía no tienen ficha. Cada escena se lee una vez y se recuerda.
+let leidas = new Map();
+function lee(t) {
+  const minus = new Set(), medio = [], inicio = [];
+  for (const m of t.matchAll(/(?<![\p{L}])\p{Ll}[\p{L}\p{M}'’]*/gu)) minus.add(m[0]);
+  const tk = [...t.matchAll(/\p{L}[\p{L}\p{M}'’]*|\n|[^\s\p{L}]/gu)].map(m => ({ w: m[0], i: m.index, f: m.index + m[0].length }));
+  const pegado = (a, b) => tk[b] && t.slice(tk[a].f, tk[b].i) === ' ', salta = w => ABREV.test(w) || NADA.test(w) || (COMUNES.has(w.toLowerCase()) && !/^(el|la|los|las)$/i.test(w));
+  let ini = true;
+  for (let k = 0; k < tk.length; k++) {
+    const { w } = tk[k];
+    if (!/\p{L}/u.test(w)) { if (w === '.' && k && ABREV.test(tk[k - 1].w) && mayus(tk[k - 1].w)) ini = false; else if (/[\n.?!…—–¿¡"«“:(\[\-]/.test(w)) ini = true; else if (/\d/.test(w)) ini = false; continue; }
+    if (!mayus(w) || (w.length > 1 && w === w.toUpperCase()) || salta(w) || (ini && COMUNES.has(w.toLowerCase()))) { ini = false; continue; }
+    if (ini && TRATO.test(w) && !pegado(k, k + 1)) { ini = false; continue; }
+    let j = k; // junta "Puerto de la Cruz"
+    for (;;) {
+      let s = j + 1; if (!pegado(j, s)) break;
+      if (/^del?$/.test(tk[s].w)) { s++; if (pegado(s - 1, s) && /^(la|las|los|el)$/.test(tk[s].w)) s++; if (!pegado(s - 1, s)) break; }
+      if (mayus(tk[s].w) && tk[s].w !== tk[s].w.toUpperCase() && !salta(tk[s].w)) j = s; else break;
+    }
+    const i = tk[k].i, f = tk[j].f, u = { t, i, f, n: t.slice(i, f) };
+    if (!ini) medio.push(u);
+    else { let r = k + 1; while (r < j && !mayus(tk[r].w)) r++; inicio.push({ ...u, w, r: j > k ? { t, i: tk[r].i, f, n: t.slice(tk[r].i, f) } : null }); }
+    k = j; ini = false;
+  }
+  return { minus, medio, inicio };
+}
 function candidatos(textos, entes, ignorados) {
-  const ign = new Set((ignorados || []).map(s => s.toLowerCase()));
-  const minus = new Set(), medio = new Map(), alInicio = [];
-  const suma = (n, t, i, f, ini) => { const o = medio.get(n) || { nombre: n, n: 0, usos: [] }; o.n++; o.usos.push({ t, i, f, ini }); medio.set(n, o); };
-  for (const t of textos) for (const m of t.matchAll(/(?<![\p{L}])\p{Ll}[\p{L}\p{M}'’]*/gu)) minus.add(m[0]);
-  textos.forEach(t => {
-    const tk = [...t.matchAll(/\p{L}[\p{L}\p{M}'’]*|\n|[^\s\p{L}]/gu)].map(m => ({ w: m[0], i: m.index, f: m.index + m[0].length }));
-    let ini = true;
-    for (let k = 0; k < tk.length; k++) {
-      const { w } = tk[k];
-      if (!/\p{L}/u.test(w)) { if (/[\n.?!…—–¿¡"«“:(\[\-]/.test(w)) ini = true; else if (!/[,;)»”]/.test(w) && /\d/.test(w)) ini = false; continue; }
-      if (!mayus(w) || (w.length > 1 && w === w.toUpperCase())) { ini = false; continue; }
-      let j = k; // junta "Puerto de la Cruz"
-      for (;;) {
-        let s = j + 1; const pegado = (a, b) => tk[b] && t.slice(tk[a].f, tk[b].i) === ' ';
-        if (!pegado(j, s)) break;
-        while (tk[s] && /^(de|del|la|las|los|el)$/.test(tk[s].w) && s - j < 3 && pegado(s, s + 1)) s++;
-        if (mayus(tk[s].w) && tk[s].w !== tk[s].w.toUpperCase()) j = s; else break;
-      }
-      const g = { t, i: tk[k].i, f: tk[j].f, ini }, nom = t.slice(g.i, g.f);
-      if (!ini) suma(nom, t, g.i, g.f, false);
-      else if (j > k && (COMUNES.has(w.toLowerCase()) || TRATO.test(w))) suma(t.slice(tk[k + 1].i, g.f).replace(/^(de|del|la|las|los|el) /, ''), t, g.f - t.slice(tk[k + 1].i, g.f).replace(/^(de|del|la|las|los|el) /, '').length, g.f, false);
-      else if (!COMUNES.has(w.toLowerCase())) alInicio.push({ ...g, nom, w, resto: j > k ? t.slice(tk[k + 1].i, g.f) : '' });
-      k = j; ini = false;
-    }
-  });
-  const dentro = (corto, largo) => { const p = largo.split(' '); return p.length > 1 && !LUGAR.test(corto) && (p[0] === corto || p[p.length - 1] === corto); };
+  const ign = new Set((ignorados || []).map(s => s.toLowerCase())), L0 = textos.map(t => [t, leidas.get(t) || lee(t)]); leidas = new Map(L0);
+  const minus = new Set(), medio = new Map(), suma = u => { const o = medio.get(u.n) || { nombre: u.n, n: 0, usos: [] }; o.n++; if (o.usos.length < 60) o.usos.push(u); medio.set(u.n, o); };
+  for (const [, l] of L0) { for (const w of l.minus) minus.add(w); l.medio.forEach(suma); }
+  const dentro = (corto, largo) => { const p = largo.split(' '); return p.length > 1 && !LUGAR.test(corto) && !TRATO.test(corto) && (p[0] === corto || p[p.length - 1] === corto); };
   // Al empezar una frase todo va con mayúscula: sólo vale si hay otra prueba de que es un nombre.
-  const cuenta = {}; for (const a of alInicio) cuenta[a.nom] = (cuenta[a.nom] || 0) + 1;
+  const alInicio = L0.flatMap(([, l]) => l.inicio), cuenta = {}; for (const a of alInicio) cuenta[a.n] = (cuenta[a.n] || 0) + 1;
   const primeras = new Set([...medio.keys()].map(n => n.split(' ')[0]));
+  const contados = new Set();
   for (const a of alInicio) {
-    if (medio.has(a.nom)) suma(a.nom, a.t, a.i, a.f, true);
-    else if (a.resto) {
-      if (primeras.has(a.w) || LUGAR.test(a.w) || (!VERBO.test(a.w) && !minus.has(a.w.toLowerCase()) && (cuenta[a.nom] > 1 || !medio.has(a.resto)))) suma(a.nom, a.t, a.i, a.f, true);
-      else if (/^\p{Lu}/u.test(a.resto)) suma(a.resto, a.t, a.f - a.resto.length, a.f, false);
-    }
+    if (medio.has(a.n)) { suma(a); contados.add(a); }
+    else if (a.r) { if (!TRATO.test(a.w) && (primeras.has(a.w) || LUGAR.test(a.w) || (!VERBO.test(a.w) && !minus.has(a.w.toLowerCase()) && (cuenta[a.n] > 1 || !medio.has(a.r.n))))) suma(a); else suma(a.r); }
   }
-  for (const a of alInicio) if (!a.resto && !medio.has(a.nom) && [...medio.keys()].some(n => dentro(a.nom, n))) suma(a.nom, a.t, a.i, a.f, true);
-  const L = [...medio.values()].filter(c => c.nombre.length > 1 && !COMUNES.has(c.nombre.toLowerCase()));
-  // "Nélida" y "Nélida Barros" son la misma, si no hay otra Nélida
-  const conocidos = entes.flatMap(e => [e.nombre, ...(e.otros || [])].map(n => ({ n, e })));
-  const fuera = new Set();
-  for (const c of L) c.otros = [];
+  const puntas = new Set(); for (const n of medio.keys()) { const p = n.split(' '); if (p.length > 1) for (const x of [p[0], p[p.length - 1]]) if (dentro(x, n)) puntas.add(x); }
+  for (const a of alInicio) if (!a.r && !contados.has(a) && puntas.has(a.n)) suma(a);
+  // "Sancho Dorotea" una vez, con Sancho y Dorotea por todos lados, son dos personas en la misma frase
+  for (const [n, c] of medio) { const p = n.split(' '); if (p.length < 2) continue; const a = medio.get(p[0]), b = medio.get(p[p.length - 1]); if (a && b && a !== b && c.n * 10 <= Math.min(a.n, b.n) + 8 && a.n > 2 && b.n > 2) { medio.delete(n); a.n += c.n; b.n += c.n; } }
+  const L = [...medio.values()].filter(c => c.nombre.length > 1 && !COMUNES.has(c.nombre.toLowerCase()) && !(TRATO.test(c.nombre)));
+  // "Nélida" y "Nélida Barros" son la misma, si no hay otra Nélida que le dispute el nombre
+  const conocidos = entes.flatMap(e => [e.nombre, ...(e.otros || [])].map(n => ({ n, e }))), sabido = new Set(conocidos.map(k => k.n));
+  const fuera = new Set(), porPunta = new Map(); for (const c of L) { c.otros = []; const p = c.nombre.split(' '); if (p.length > 1) for (const x of new Set([p[0], p[p.length - 1]])) if (dentro(x, c.nombre)) porPunta.set(x, [...(porPunta.get(x) || []), c]); }
+  const propio = new Map(L.map(c => [c, c.n]));
   for (const c of L) if (!c.nombre.includes(' ')) {
-    const l = L.filter(x => x !== c && dentro(c.nombre, x.nombre));
-    if (l.length === 1) { l[0].otros.push(c.nombre); l[0].n += c.n; l[0].usos.push(...c.usos); fuera.add(c); }
+    const l = (porPunta.get(c.nombre) || []).sort((a, b) => propio.get(b) - propio.get(a)); if (!l.length) continue;
+    const g = l[0], n = propio.get(g), resto = l.reduce((a, x) => a + propio.get(x), 0) - n;
+    if (resto * 4 > n || (/ del? /.test(g.nombre) && (g.nombre.split(' ').pop() === c.nombre || (n < 3 && c.n > 6) || n * 25 < c.n)) || (LUGAR.test(g.nombre.split(' ')[0]) && n * 4 < c.n)) continue; // "de Lotario" puede ser otro
+    g.otros.push(c.nombre); g.n += c.n; g.usos.push(...c.usos); fuera.add(c);
   }
-  return L.filter(c => !fuera.has(c) && !ign.has(c.nombre.toLowerCase()) && !conocidos.some(k => k.n === c.nombre)).map(c => {
+  return L.filter(c => !fuera.has(c) && !ign.has(c.nombre.toLowerCase()) && !sabido.has(c.nombre)).map(c => {
     const par = conocidos.filter(k => dentro(c.nombre, k.n) || dentro(k.n, c.nombre));
     const de = new Set(par.map(k => k.e.id)).size === 1 ? par[0].e.id : null;
-    return { nombre: c.nombre, otros: c.otros.filter(o => !conocidos.some(k => k.n === o)), n: c.n, tipo: adivina(c), de };
+    return { nombre: c.nombre, otros: c.otros.filter(o => !sabido.has(o)), n: c.n, tipo: adivina(c), de };
   }).sort((a, b) => b.n - a.n || a.nombre.localeCompare(b.nombre));
 }
 function adivina(c) {
   let p = 1, l = 0, o = 0;
-  if (LUGAR.test(c.nombre.split(' ')[0]) && c.nombre.includes(' ')) l += 6;
+  if (LUGAR.test(c.nombre.split(' ')[0]) && c.nombre.includes(' ')) l += 200;
+  if (TRATO.test(c.nombre.split(' ')[0])) p += 200;
   for (const u of c.usos) {
     const a = (u.t.slice(Math.max(0, u.i - 40), u.i).match(/(\p{L}+)\s+$/u) || [])[1] || '', d = (u.t.slice(u.f, u.f + 30).match(/^\s+(\p{L}+)/u) || [])[1] || '';
     if (/^(en|hacia|desde|hasta)$/i.test(a)) l += 3;
@@ -132,6 +141,15 @@ function rasgos(escenas, entes) {
   return r;
 }
 
+// Textos cortados a lo ancho (de un PDF o un .txt viejo): vuelve a unir los renglones de cada párrafo.
+function desarma(t) {
+  const L = t.replace(/\r\n?/g, '\n').split('\n'), ll = L.filter(l => l.trim()), largos = ll.filter(l => l.length > 50 && l.length < 90).length;
+  if (ll.length < 40 || largos < ll.length * .55 || ll.some(l => l.length > 140) || L.length - ll.length < ll.length / 40) return t;
+  return L.map((l, k) => { const s = L[k + 1]; l = l.trimEnd(); if (s === undefined) return l; if (l.length > 48 && s.trim() && !/^\s*[—–]/.test(s)) return /\p{Ll}-$/u.test(l) && /^\s*\p{Ll}/u.test(s) ? l.slice(0, -1) : l + ' '; return l + '\n'; }).join('').replace(/ {2,}/g, ' ');
+}
+const ORDINAL = '(?:\\d+|[IVXLC]+|primer[oa]?|segund[oa]|tercer[oa]?|cuart[oa]|quint[oa]|sext[oa]|s[ée]ptim[oa]|octav[oa]|noven[oa]|d[ée]cim[oa]|uno|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce|trece|catorce|quince|diecis[ée]is|diecisiete|dieciocho|diecinueve|veinte|[úu]ltimo)';
+const CAPITULO = new RegExp(`^\\s*cap[ií]tulo\\s+${ORDINAL}\\s*(?:[.:\\-—–].{0,220})?$`, 'iu');
+
 // Partir un texto largo en escenas: títulos, "Capítulo 3" o separadores.
 function parte(t) {
   const L = t.replace(/\r\n?/g, '\n').replace(/\u00a0/g, ' ').split('\n'), r = []; let act = { titulo: '', L: [] };
@@ -141,11 +159,15 @@ function parte(t) {
   const cierra = () => { const texto = act.L.join('\n').replace(/^\n+|\s+$/g, ''); if (texto || act.titulo) r.push({ titulo: act.titulo, texto }); };
   for (const [k, l] of L.entries()) {
     const h = l.match(/^#{1,6}\s+(.+?)\s*#*$/), c = /^\s*(cap[ií]tulo|escena|parte|pr[óo]logo|ep[ií]logo)(\s+[\dIVXLC\p{L}]+)?\s*([.:\-—]\s*.{1,60})?$/iu.test(l) && l.trim().length < 80;
-    if (h || solos.has(k) || (c && !/[.!?]$/.test(l.trim()))) { cierra(); act = { titulo: (h ? h[1] : l).trim(), L: [] }; }
+    if (h || solos.has(k) || CAPITULO.test(l) || (c && !/[.!?]$/.test(l.trim()))) { cierra(); act = { titulo: (h ? h[1] : l).trim(), L: [] }; }
     else if (/^\s*([*#~\-–—•]\s*){3,}$/.test(l) || /^\s*[*#⁂]\s*$/.test(l)) { cierra(); act = { titulo: '', L: [] }; }
     else act.L.push(l);
   }
   cierra();
+  // al bajar un título de mayúsculas, los nombres conservan la suya: "Black Dog", no "black dog"
+  const usadas = new Set(t.match(/\p{L}+/gu)), conNombres = s => s.replace(/\p{L}+/gu, w => { const M = w[0].toUpperCase() + w.slice(1); return w.length > 2 && !usadas.has(w) && usadas.has(M) ? M : w; });
+  // "CAPÍTULO I" y abajo "EL VIEJO MARINO": es el resto del título
+  for (const e of r) { const m = e.texto.match(/^([^\n]{3,90})(?:\n|$)/); if (m && /^(cap[ií]tulo|parte)\s+\S+$/i.test(e.titulo.replace(/\.$/, '')) && m[1] === m[1].toUpperCase() && /\p{Lu}{3}/u.test(m[1])) { const s = conNombres(m[1].replace(/[*_]/g, '').trim().replace(/\.$/, '').toLowerCase()), i = s.search(/\p{L}/u); e.titulo = e.titulo.replace(/\.$/, '') + '. ' + s.slice(0, i) + s[i].toUpperCase() + s.slice(i + 1); e.texto = e.texto.slice(m[0].length).replace(/^\n+/, ''); } }
   // un título sin texto le presta el nombre a lo que sigue
   const s = []; for (let k = 0; k < r.length; k++) { if (!r[k].texto && r[k + 1]) { r[k + 1].titulo = [r[k].titulo, r[k + 1].titulo].filter(Boolean).join('. '); continue; } s.push(r[k]); }
   return s.length ? s : [{ titulo: '', texto: '' }];
@@ -230,5 +252,5 @@ function habla(semilla) {
   const T = [...GENTE]; while (gente.length < 16 && T.length) { const w = G(di(T.splice(rnd() * T.length | 0, 1)[0])); if (w.length > 2 && !gente.some(g => g.n === w)) gente.push({ n: w }); }
   return { lugares, gente, lex };
 }
-root.Texto = { CURSIVA, buscador, candidatos, frase, huecos, palabras, corre, rasgos, parte, aWord, deWord, habla };
+root.Texto = { CURSIVA, desarma, buscador, candidatos, frase, huecos, palabras, corre, rasgos, parte, aWord, deWord, habla };
 })(typeof window === 'undefined' ? globalThis : window);

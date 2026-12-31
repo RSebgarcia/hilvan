@@ -12,6 +12,12 @@ A.equal(n('Vino Ema.', [], ['ema']), '');
 A.equal(c('Vino Ema Ruiz.', [{ id: 'x', nombre: 'Ema' }])[0].de, 'x');
 A.equal(c('Fue a Punta Negra.', [{ id: 'x', nombre: 'Punta Rezago' }])[0].de, null);
 A.deepEqual(T.buscador([{ id: 1, nombre: 'Ana' }, { id: 2, nombre: 'Ana María' }])('Ana, Anabel y Ana María. Mariana').map(m => m.id), [1, 2]);
+A.equal(n('Ayer el Sr. Dursley salió. La Sra. Dursley no. Pregunte Vd. a Mr. Brown.'), 'Dursley:persona Brown:persona');
+A.deepEqual(c('Fue Camila. Y Camila. Con Camila. Vio a Lotario. A Lotario. Con Lotario. Vio a Camila de Lotario.').map(x => x.nombre + x.n), ['Camila4', 'Lotario4']);
+A.deepEqual(c('Dijo Nélida Barros. ' + 'Vino con Nélida. '.repeat(30)).map(x => x.nombre + x.n), ['Nélida Barros31']);
+A.equal(n('Habló el Capitán Flint. Miró a Flint.'), 'Capitán Flint:persona');
+A.equal(T.parte('Capítulo primero. Que trata de la condición y ejercicio del famoso hidalgo don Quijote de la Mancha\nEn un lugar.\nCapítulo II.\nEL VIAJE LARGO\n\nSalió.').map(e => e.titulo.slice(0, 26)).join('|'), 'Capítulo primero. Que trat|Capítulo II. El viaje larg');
+A.equal(T.parte('CAPÍTULO I\n\nEL PERRO DE EMA RUIZ\n\nLlegó Ema Ruiz con el perro.\n\nCAPÍTULO II\n\n"EMA" VUELVE\n\nY nada.').map(e => e.titulo).join('|'), 'CAPÍTULO I. El perro de Ema Ruiz|CAPÍTULO II. "Ema" vuelve');
 // marcas
 const m = (a, b, i, f) => { const k = { i, f, frase: a.slice(i, f) }; T.corre([k], a, b); return k; };
 A.equal(m('uno dos tres', 'cero uno dos tres', 4, 7).frase, 'dos');

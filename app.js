@@ -163,16 +163,18 @@ async function entrada() {
   <p class="firma">Todo queda en este navegador: nada de lo que escribas sale de tu compu. Por eso conviene bajar una copia cada tanto. Hecho por Claude, la IA de Anthropic.</p></main>`;
 }
 
+// el título crece con lo que tenga adentro
+function altoTit() { const c = $('#tEsc'); if (c) { c.style.height = 'auto'; c.style.height = c.scrollHeight + 'px'; } }
 // escribir
 function escribir() {
   const e = esc_(act);
   $('#v').innerHTML = `<button class="sale" data-a="sola">Volver</button><div class="taller"><aside class="riel" aria-label="Escenas"><input type="text" id="busca" placeholder="Buscar en la historia" aria-label="Buscar en la historia" value="${esc(busca)}"><div id="riel"></div></aside>
-  <section class="hoja"><div class="pagina"><input type="text" class="tit" id="tEsc" placeholder="Título de la escena" aria-label="Título de la escena" value="${esc(e.titulo)}">
+  <section class="hoja"><div class="pagina"><textarea rows="1" class="tit" id="tEsc" placeholder="Título de la escena" aria-label="Título de la escena">${esc(e.titulo)}</textarea>
   <div class="cab"><input type="text" id="cuando" placeholder="¿Cuándo pasa?" aria-label="Cuándo pasa" value="${esc(e.cuando)}"><button class="nada chico" data-a="menuEscena">Escena</button><button class="nada chico" data-a="sola" style="white-space:nowrap">Sólo la hoja</button></div>
   <div class="papel"><div class="espejo" id="espejo" aria-hidden="true"></div><textarea id="texto" lang="es" spellcheck="true" aria-label="Texto de la escena" placeholder="Escribí. Si te falta un dato, dejalo entre corchetes [así] y seguí."></textarea></div>
   <div class="pie suave chico"><span id="cuenta"></span></div><div id="caminos"></div></div></section>
   <aside class="margen" id="margen" aria-label="Lo que ya sabés"></aside></div><div class="movil"><button data-a="panel" data-p="riel">Escenas</button><button data-a="panel" data-p="margen">Lo que ya sabés</button></div>`;
-  $('#texto').value = e.texto; $('#texto').readOnly = bloqueada; espejo(); riel(); margen(); cuenta();
+  $('#texto').value = e.texto; $('#texto').readOnly = bloqueada; altoTit(); espejo(); riel(); margen(); cuenta();
   caminos();
   try { localStorage.setItem('hilvanEn ' + h.id, act); } catch {}
 }
@@ -213,13 +215,13 @@ function riel() {
 function cuenta() { const c = $('#cuenta'); if (!c) return; const t = total(h), d = t - (h.dia?.base || 0); c.textContent = `${plural(T.palabras(esc_(act).texto), 'palabra', 'palabras')} acá, ${num(t)} en total${d > 0 ? `, ${num(d)} nuevas hoy` : ''}`; }
 function margen() {
   const c = $('#margen'); if (!c || (c.contains(document.activeElement) && /INPUT|TEXTAREA/.test(document.activeElement.tagName))) return;
-  const e = esc_(act), k = h.escenas.indexOf(e), aca = enEscena(e), N = nuevos(), H = sueltos(), U = T.huecos(e.texto), R = T.rasgos(h.escenas, h.entes), f = foco && ente(foco), sc = c.scrollTop;
+  const e = esc_(act), k = h.escenas.indexOf(e), aca = enEscena(e), N = nuevos(), NA = N.length > 8 ? N.filter(n => [n.nombre, ...n.otros].some(o => e.texto.includes(o))) : N, H = sueltos(), U = T.huecos(e.texto), R = T.rasgos(h.escenas, h.entes), f = foco && ente(foco), sc = c.scrollTop;
   const vacia = !aca.length && !N.length && !H.length && !f;
   c.innerHTML = (f ? `<div class="ficha" style="--c:var(--h${f.color})">${ficha(f, 5)}<div class="fila"><button data-a="cierraFicha">Cerrar ficha</button><button class="nada" data-a="verMundo" data-id="${f.id}">Ver completa</button></div></div>` : '')
   + (vacia ? `<section><h2>Acá se junta lo que vas contando</h2><p class="suave">Cuando nombres a alguien o a un lugar, va a aparecer en este margen. No hace falta cargar nada antes.</p></section>` : '')
   + (aca.length ? `<section><h2>En esta escena</h2><ul class="gente">${aca.filter(x => x.id !== foco).map(x => { const d = h.datos.filter(d => d.ente === x.id).pop(); return `<li style="--c:var(--h${x.color})"><button data-a="ficha" data-id="${x.id}"><span class="nombre">${esc(x.nombre)}</span>${x.nota || d ? `<p class="suave chico">${esc(x.nota || d.frase)}</p>` : ''}</button></li>`; }).join('')}</ul></section>` : '')
   + R.map(r => { const n = ente(r.ente); return `<section class="pregunta"><p>${r.que === 'ojos' ? 'Los ojos' : r.que === 'barba' ? 'La barba' : 'El pelo'} de ${esc(n.nombre)}: ${esc(r.a.dicho)} en «${esc(nomEsc(esc_(r.a.e)))}», ${esc(r.b.dicho)} en «${esc(nomEsc(esc_(r.b.e)))}». ¿Es a propósito?</p><div class="fila">${irA(r.a, 'Ver una')}${irA(r.b, 'Ver la otra')}<button class="nada" data-a="aproposito" data-k="${esc(claveR(r))}">Sí, dejalo</button></div></section>`; }).filter((_, i) => !h.ignorados.includes(claveR(R[i]))).join('')
-  + (N.length ? `<section><h2>Nombres nuevos${N.length > 3 ? `<button class="link chico" data-a="todos">Sumar los ${N.length}</button>` : ''}</h2><ul class="nuevos">${N.slice(0, 8).map(n => `<li data-n="${esc(n.nombre)}"><b>${esc(n.nombre)}</b> <span class="suave chico">${n.n > 1 ? plural(n.n, 'vez', 'veces') : ''}</span><div class="fila">${n.de ? `<button class="cree" data-a="esEl" data-id="${n.de}">Es ${esc(ente(n.de).nombre)}</button>` : ''}${['persona', 'lugar', 'cosa'].map(t => `<button data-a="suma" data-t="${t}" class="${!n.de && n.tipo === t ? 'cree' : ''}">${TIPOS[t][0]}</button>`).join('')}<button class="link chico" data-a="ignora">No es nada</button></div></li>`).join('')}</ul>${N.length > 8 ? `<p class="suave chico">Y ${N.length - 8} más.</p>` : ''}</section>` : '')
+  + (N.length ? `<section><h2>Nombres nuevos${N.length > 3 && principales().length ? botonTodos(N, 'class="link chico"') : ''}</h2><ul class="nuevos">${NA.slice(0, 8).map(n => `<li data-n="${esc(n.nombre)}"><b>${esc(n.nombre)}</b> <span class="suave chico">${n.n > 1 ? plural(n.n, 'vez', 'veces') : ''}</span><div class="fila">${n.de ? `<button class="cree" data-a="esEl" data-id="${n.de}">Es ${esc(ente(n.de).nombre)}</button>` : ''}${['persona', 'lugar', 'cosa'].map(t => `<button data-a="suma" data-t="${t}" class="${!n.de && n.tipo === t ? 'cree' : ''}">${TIPOS[t][0]}</button>`).join('')}<button class="link chico" data-a="ignora">No es nada</button></div></li>`).join('')}</ul>${N.length > Math.min(8, NA.length) ? `<p class="suave chico">${NA.length ? 'Y otros' : 'Hay'} ${num(N.length - Math.min(8, NA.length))} en toda la historia.</p>` : ''}</section>` : '')
   + (H.length ? `<section><h2>Hilos sueltos</h2><ul class="hilos">${H.map(x => { const s = esc_(x.e), d = k - h.escenas.indexOf(s); return `<li>${x.rota ? `<span class="cita">«${esc(corta(x.frase, 120))}»</span>` : `<button class="cita" data-a="ir" data-e="${x.e}" data-i="${x.i}" data-f="${x.f}">«${esc(corta(x.frase, 120))}»</button>`}<input type="text" data-hilo="${x.id}" aria-label="Qué falta contar" placeholder="¿Qué falta contar?" value="${esc(x.nota)}"><span class="suave chico">${x.rota ? 'Borraste la frase.' : d > 0 ? `Hace ${plural(d, 'escena', 'escenas')}.` : d < 0 ? 'Más adelante.' : 'En esta escena.'}</span> <button class="link chico" data-a="sueltaHilo" data-id="${x.id}">Ya no importa</button></li>`; }).join('')}</ul></section>` : '')
   + (U.length ? `<section><h2>Huecos para llenar</h2><ul class="hilos">${U.map(u => `<li><button class="cita" data-a="ir" data-e="${e.id}" data-i="${u.i}" data-f="${u.f}">${esc(corta(u.s, 140))}</button></li>`).join('')}</ul></section>` : '')
   + `<section id="preg"><button data-a="trabado">Me trabé</button></section>`;
@@ -253,7 +255,7 @@ function mundo() {
   $('#v').innerHTML = `<div class="mundo"><aside class="riel"><form id="nuevoEnte"><label for="nEnte">Sumar a mano</label><div class="fila" style="flex-wrap:nowrap"><input type="text" id="nEnte" autocomplete="off" placeholder="Nombre"><button>Sumar</button></div></form>
   <button data-a="nombres" style="width:100%;margin-top:10px">Inventar nombres</button>
   ${Object.entries(TIPOS).map(([k, v]) => { const L = h.entes.filter(e => e.tipo === k).sort((a, b) => a.nombre.localeCompare(b.nombre)); return L.length ? `<h2>${v[1]}</h2><ul>${L.map(e => `<li style="--c:var(--h${e.color})"><button data-a="verMundo" data-id="${e.id}" ${e === x ? 'aria-current="true"' : ''}><span class="nombre">${esc(e.nombre)}</span></button></li>`).join('')}</ul>` : ''; }).join('')}
-  ${N.length ? `<h2>Nombres nuevos</h2><p class="suave chico" style="margin-bottom:8px">${esc(corta(N.map(n => n.nombre).join(', '), 120))}</p><button data-a="todos">${N.length > 1 ? `Sumar los ${N.length}` : 'Sumarlo'}</button>` : ''}</aside>
+  ${N.length ? `<h2>Nombres nuevos</h2><p class="suave chico" style="margin-bottom:8px">${esc(corta(N.map(n => n.nombre).join(', '), 120))}</p>${principales().length ? botonTodos(N, '') : ''}` : ''}</aside>
   <section class="der" id="der"></section></div>`; derecha();
 }
 function derecha() {
@@ -381,13 +383,17 @@ async function trae(a) {
     if (ext === 'hilvan' || ext === 'json') { const x = JSON.parse(await a.text()); if (!Array.isArray(x.escenas)) throw Error('no es una copia de Hilván'); if (await tx('historias', 'readonly', s => s.get(String(x.id))).catch(() => null)) { x.id = id(); x.titulo = (x.titulo || 'Historia') + ' (copia)'; } return abre(x); }
     let t = ext === 'docx' ? await T.deWord(await a.arrayBuffer()) : new TextDecoder().decode(await a.arrayBuffer()), titulo = a.name.replace(/\.[^.]+$/, '');
     if (t.includes('\ufffd')) t = new TextDecoder('windows-1252').decode(await a.arrayBuffer()); // archivos viejos de Windows
+    if (ext !== 'docx') t = T.desarma(t).replace(/(?<![\p{L}\p{N}_])_(?=\S)([^_\n]+?)_(?![\p{L}\p{N}_])/gu, '*$1*');
     t = t.replace(/^\ufeff/, '').replace(/\u0001(.*)\n?/, (_, x) => { titulo = x; return ''; }).replace(/\u0001/g, '');
     await abreTexto(titulo, t);
   } catch (e) { console.error(e); avisa(`No pude leer ${a.name}. Probá con un Word (.docx) o un texto (.txt).`); }
 }
-async function abreTexto(titulo, t) { const es = T.parte(t).map(e => nuevaEscena(e.titulo, e.texto)); await abre({ titulo, escenas: es }); const n = nuevos().length; avisa(`${es.length === 1 ? 'Entró como una sola escena' : `Lo separé en ${es.length} escenas`}${n ? ` y encontré ${plural(n, 'nombre', 'nombres')}` : ''}.`); }
+async function abreTexto(titulo, t) { const es = T.parte(t).map(e => nuevaEscena(e.titulo.replace(/\*/g, ''), e.texto)); await abre({ titulo, escenas: es }); const n = nuevos().length; avisa(`${es.length === 1 ? 'Entró como una sola escena' : `Lo separé en ${es.length} escenas`}${n ? ` y encontré ${plural(n, 'nombre', 'nombres')}` : ''}.`); }
 
-function sumaTodos() { const L = nuevos(); conVuelta(`${plural(L.length, 'nombre sumado', 'nombres sumados')}. Revisá que cada uno sea lo que es.`, () => L.forEach(n => { if (n.de) ente(n.de).otros.push(n.nombre, ...n.otros); else suma(n.nombre, n.tipo, n.otros); })); }
+// en un texto largo, los que importan son los que más se nombran
+const principales = () => { const L = nuevos(); return L.length > 45 ? L.filter(n => n.n > 2).slice(0, 40) : L; };
+const botonTodos = (L, c) => { const P = principales(); return `<button ${c} data-a="todos">${L.length === 1 ? 'Sumarlo' : P.length < L.length ? `Sumar los ${P.length} principales` : `Sumar los ${L.length}`}</button>`; };
+function sumaTodos() { const L = principales(); conVuelta(`${plural(L.length, 'nombre sumado', 'nombres sumados')}. Revisá que cada uno sea lo que es.`, () => L.forEach(n => { if (n.de) ente(n.de).otros.push(n.nombre, ...n.otros); else suma(n.nombre, n.tipo, n.otros); })); }
 function marcaSel() { const c = $('#texto'); let i = c.selectionStart, f = c.selectionEnd; while (i < f && /\s/.test(c.value[i])) i++; while (f > i && /\s/.test(c.value[f - 1])) f--; return { e: act, i, f, frase: c.value.slice(i, f) }; }
 let sel = null;
 function trasMarca() { $('#flota').hidden = true; cierra(); toca(); const c = $('#texto'); if (c && sel) { c.focus(); c.setSelectionRange(sel.f, sel.f); } espejo(); margen(); }
@@ -468,7 +474,7 @@ document.addEventListener('input', e => {
   const c = e.target, d = c.dataset;
   if (c.id === 'texto') { cambiaTexto(esc_(act), c.value); $('#flota').hidden = true; espejo(); clearTimeout(espera); espera = setTimeout(() => { if (vista === 'escribir' && h) { margen(); riel(); cuenta(); } }, 500); }
   else if (c.id === 'titulo') { h.titulo = c.value; document.title = (h.titulo || 'Sin título') + ' · Hilván'; toca(); }
-  else if (c.id === 'tEsc') { esc_(act).titulo = c.value; toca(); riel(); } else if (c.id === 'cuando') { esc_(act).cuando = c.value; toca(); riel(); }
+  else if (c.id === 'tEsc') { if (c.value.includes('\n')) { c.value = c.value.replace(/\s*\n\s*/g, ' ').trimEnd(); $('#texto').focus(); } altoTit(); esc_(act).titulo = c.value; toca(); riel(); } else if (c.id === 'cuando') { esc_(act).cuando = c.value; toca(); riel(); }
   else if (c.id === 'busca') { busca = c.value; riel(); }
   else if (d.salida && c.type === 'text') { esc_(act).salidas.find(k => k.id === d.salida).texto = c.value; toca(); }
   else if (d.hilo) { h.hilos.find(k => k.id === d.hilo).nota = c.value; toca(); }
@@ -514,7 +520,8 @@ document.addEventListener('dragend', () => { lleva = null; suelta(); });
 // en la tela, mirar un hilo apaga los demás
 const mira = e => { const p = $('.pano'); if (!p) return; const f = e.target.closest?.('[data-fila]')?.dataset.fila; p.classList.toggle('mira', !!f); p.querySelectorAll('.fila-h').forEach(g => g.classList.toggle('si', g.dataset.fila === f)); const r = e.target.closest?.('[data-r]')?.dataset.r; p.classList.toggle('sigue', !!r); p.querySelectorAll('.lazo').forEach(l => l.classList.toggle('si', l.dataset.de === r || l.dataset.al === r)); };
 document.addEventListener('pointerover', mira); document.addEventListener('focusin', mira);
-addEventListener('resize', () => { $('#flota').hidden = true; if (vista === 'tela' && h) tela(); });
+document.fonts?.ready.then(altoTit);
+addEventListener('resize', () => { altoTit(); $('#flota').hidden = true; if (vista === 'tela' && h) tela(); });
 
 (async () => { const i = location.hash.slice(1), x = i && await tx('historias', 'readonly', s => s.get(i)).catch(() => null); if (x) await abre(x); else pinta(); })();
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
