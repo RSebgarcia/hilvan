@@ -10,7 +10,8 @@ const hoy = () => { const d = new Date(); return [d.getFullYear(), d.getMonth() 
 
 // ---------- guardado ----------
 let base;
-const abreBase = () => base ||= new Promise((ok, no) => { const p = indexedDB.open('hilvan', 1); p.onupgradeneeded = () => { p.result.createObjectStore('historias', { keyPath: 'id' }); p.result.createObjectStore('versiones', { keyPath: 'k', autoIncrement: true }).createIndex('h', 'h'); p.result.createObjectStore('varios'); }; p.onsuccess = () => ok(p.result); p.onerror = () => no(p.error); });
+const abreBase = () => base ||= new Promise((ok, no) => { setTimeout(() => no(Error('el navegador no contesta')), 5000); const p = indexedDB.open('hilvan', 1); p.onupgradeneeded = () => { p.result.createObjectStore('historias', { keyPath: 'id' }); p.result.createObjectStore('versiones', { keyPath: 'k', autoIncrement: true }).createIndex('h', 'h'); p.result.createObjectStore('varios'); }; p.onsuccess = () => ok(p.result); p.onerror = () => no(p.error); }).catch(e => { base = null; throw e; });
+const direccion = u => { try { history.replaceState(null, '', u); } catch {} };
 const tx = async (almacen, modo, f) => { const b = await abreBase(); return new Promise((ok, no) => { const t = b.transaction(almacen, modo); let r; const q = f(t.objectStore(almacen)); if (q) q.onsuccess = () => r = q.result; t.oncomplete = () => ok(r); t.onerror = t.onabort = () => no(t.error); }); };
 const canal = 'BroadcastChannel' in window ? new BroadcastChannel('hilvan') : null, yo = id();
 let h = null, vista = 'escribir', act = null, foco = null, orden = 'lectura', hablaN = 0, busca = '', pregN = 0, reloj, sucia = false, bloqueada = false, copia = null, estado = '', ultVersion = null, cartel = null, destello = null, enMundo = null;
@@ -78,8 +79,8 @@ const total = x => x.escenas.reduce((a, e) => a + T.palabras(e.texto), 0);
 async function abre(x) {
   await guarda(); h = normaliza(x); act = h.escenas[0].id; foco = enMundo = null; vista = 'escribir'; orden = 'lectura'; busca = ''; pregN = 0; hablaN = 0; bloqueada = false; cartel = null; ultVersion = null; memo = {};
   if (h.dia?.d !== hoy()) h.dia = { d: hoy(), base: total(h) };
-  const u = localStorage.getItem('hilvanEn ' + h.id); if (u && h.escenas.some(e => e.id === u)) act = u;
-  history.replaceState(null, '', '#' + h.id); navigator.storage?.persist?.(); toca(); await guarda(); pinta(); buscaCopia();
+  let u; try { u = localStorage.getItem('hilvanEn ' + h.id); } catch {} if (u && h.escenas.some(e => e.id === u)) act = u;
+  direccion('#' + h.id); navigator.storage?.persist?.(); toca(); await guarda(); pinta(); buscaCopia();
 }
 const esc_ = i => h.escenas.find(e => e.id === i), ente = i => h.entes.find(e => e.id === i);
 const nomEsc = e => e.titulo || 'Escena ' + (h.escenas.indexOf(e) + 1) + ' sin título';
@@ -142,7 +143,7 @@ function pinta() {
 function pintaCinta() { const c = $('#cinta'); if (c) c.innerHTML = cartel ? `<div class="cinta" role="alert">${esc(cartel[0])}<button data-a="${cartel[1]}">${cartel[2]}</button></div>` : ''; }
 
 async function entrada() {
-  document.title = 'Hilván'; history.replaceState(null, '', location.pathname + location.search);
+  document.title = 'Hilván'; direccion(location.pathname + location.search);
   let L = [], falla = ''; try { L = (await tx('historias', 'readonly', s => s.getAll())).sort((a, b) => b.tocada - a.tocada); } catch (e) { falla = 'Este navegador no deja guardar (puede ser una ventana privada). Podés probar, pero no escribas nada que quieras conservar.'; }
   app.innerHTML = `<main class="entrada"><svg class="bordado" viewBox="0 18 640 176" preserveAspectRatio="xMinYMid meet" role="img" aria-label="Hilván"><text x="8" y="172" class="tiza">Hilván</text><text x="8" y="172" class="puntada">Hilván</text></svg>
   <h1>Escribí tu historia. El mundo se arma solo.</h1><p class="baj">Hilván lee lo que escribís y te tiene a mano quién es quién, qué dejaste sin resolver y dónde lo dijiste. Nunca escribe por vos.</p>
