@@ -1,0 +1,445 @@
+// Hilván, la página. Todo vive en el navegador de quien escribe.
+(() => {
+const T = Texto, $ = (s, r = document) => r.querySelector(s), app = $('#app');
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const id = () => crypto.getRandomValues(new Uint32Array(2)).reduce((a, x) => a + x.toString(36), '');
+const TIPOS = { persona: ['Persona', 'Personas'], lugar: ['Lugar', 'Lugares'], cosa: ['Cosa', 'Cosas'], grupo: ['Grupo', 'Grupos'], otro: ['Otro', 'Lo demás'] };
+const num = n => n.toLocaleString('es-AR'), plural = (n, a, b) => num(n) + ' ' + (n === 1 ? a : b);
+const corta = (s, n) => s.length > n ? s.slice(0, n).replace(/\s+\S*$/, '') + '…' : s;
+const hoy = () => { const d = new Date(); return [d.getFullYear(), d.getMonth() + 1, d.getDate()].join('-'); };
+
+// ---------- guardado ----------
+let base;
+const abreBase = () => base ||= new Promise((ok, no) => { const p = indexedDB.open('hilvan', 1); p.onupgradeneeded = () => { p.result.createObjectStore('historias', { keyPath: 'id' }); p.result.createObjectStore('versiones', { keyPath: 'k', autoIncrement: true }).createIndex('h', 'h'); p.result.createObjectStore('varios'); }; p.onsuccess = () => ok(p.result); p.onerror = () => no(p.error); });
+const tx = async (almacen, modo, f) => { const b = await abreBase(); return new Promise((ok, no) => { const t = b.transaction(almacen, modo); let r; const q = f(t.objectStore(almacen)); if (q) q.onsuccess = () => r = q.result; t.oncomplete = () => ok(r); t.onerror = t.onabort = () => no(t.error); }); };
+const canal = 'BroadcastChannel' in window ? new BroadcastChannel('hilvan') : null, yo = id();
+let h = null, vista = 'escribir', act = null, foco = null, orden = 'lectura', hablaN = 0, busca = '', pregN = 0, reloj, sucia = false, bloqueada = false, copia = null, estado = '', ultVersion = null, cartel = null, destello = null, enMundo = null;
+
+function toca() { if (!h) return; h.tocada = Date.now(); sucia = true; pinta_estado('Guardando'); clearTimeout(reloj); reloj = setTimeout(guarda, 400); }
+async function guarda() {
+  clearTimeout(reloj); if (!h || !sucia || bloqueada) return;
+  sucia = false; const foto = structuredClone(h);
+  try {
+    await tx('historias', 'readwrite', s => s.put(foto)); canal?.postMessage({ yo, h: foto.id });
+    if (!sucia) pinta_estado('Guardado');
+  } catch (e) { sucia = true; pinta_estado('No se pudo guardar', true); avisa('El navegador no pudo guardar. Bajá una copia ahora.', 'Bajar copia', bajaCopia); return; }
+  try { await version(foto); } catch (e) { console.warn(e); }
+  copiaArchivo(foto);
+}
+const cuerpo = x => x.escenas.map(e => e.titulo + '\n' + e.texto).join('\n\n');
+async function version(foto, ya) {
+  if (!ultVersion || ultVersion.h !== foto.id) { const L = await versiones(foto.id); ultVersion = { h: foto.id, t: L[0]?.t || 0, c: L[0] ? cuerpo(L[0].foto) : '' }; }
+  if ((!ya && Date.now() - ultVersion.t < 6e5) || cuerpo(foto) === ultVersion.c || !cuerpo(foto).trim()) return;
+  ultVersion = { h: foto.id, t: Date.now(), c: cuerpo(foto) };
+  await tx('versiones', 'readwrite', s => s.add({ h: foto.id, t: Date.now(), foto }));
+  // del último día quedan todas; de los anteriores, la última de cada día
+  const L = await versiones(foto.id), dias = new Set(), sobra = [];
+  for (const v of L) { if (Date.now() - v.t < 864e5) continue; const d = new Date(v.t).toDateString(); dias.has(d) ? sobra.push(v.k) : dias.add(d); }
+  if (sobra.length) await tx('versiones', 'readwrite', s => { sobra.forEach(k => s.delete(k)); });
+}
+const versiones = async hid => (await tx('versiones', 'readonly', s => s.index('h').getAll(hid))).sort((a, b) => b.t - a.t);
+function pinta_estado(t, mal) { estado = t; const e = $('.estado'); if (e) { e.textContent = t; e.classList.toggle('mal', !!mal); } }
+canal && (canal.onmessage = ({ data }) => { if (data.yo !== yo && h && data.h === h.id && !bloqueada) { bloqueada = true; clearTimeout(reloj); cartel = ['Esta historia se está editando en otra pestaña. Acá ya no se guarda.', 'recarga', 'Seguir acá']; pinta(); } });
+addEventListener('visibilitychange', () => { if (document.hidden) guarda(); }); addEventListener('pagehide', guarda);
+addEventListener('beforeunload', e => { if (sucia && !bloqueada) { guarda(); e.preventDefault(); } });
+
+// copia viva en un archivo de la compu (Chrome y Edge)
+let escribiendo = false, pendiente = null;
+async function copiaArchivo(foto) {
+  if (!copia || copia.h !== foto.id) return; if (escribiendo) { pendiente = foto; return; } escribiendo = true;
+  try { const w = await copia.a.createWritable(); await w.write(JSON.stringify(foto)); await w.close(); }
+  catch (e) { copia = null; cartel = ['La copia en tu archivo dejó de actualizarse.', 'retoma', 'Retomar']; pintaCinta(); }
+  escribiendo = false; if (pendiente) { const p = pendiente; pendiente = null; copiaArchivo(p); }
+}
+async function buscaCopia() {
+  copia = null; const a = await tx('varios', 'readonly', s => s.get('copia ' + h.id)).catch(() => null); if (!a) return;
+  if (await a.queryPermission({ mode: 'readwrite' }) === 'granted') copia = { h: h.id, a }; else { cartel = ['Tu copia en archivo está en pausa.', 'retoma', 'Retomar']; pintaCinta(); }
+}
+
+// ---------- la historia ----------
+const nuevaEscena = (titulo = '', texto = '', cuando = '') => ({ id: id(), titulo, texto, cuando });
+function normaliza(x) {
+  const s = v => typeof v === 'string' ? v : '', L = v => Array.isArray(v) ? v : [], n = v => Number.isFinite(v) ? v : 0;
+  const r = { id: s(x.id) || id(), titulo: s(x.titulo), creada: n(x.creada) || Date.now(), tocada: n(x.tocada) || Date.now(), dia: x.dia && typeof x.dia.d === 'string' ? { d: x.dia.d, base: n(x.dia.base) } : null };
+  r.escenas = L(x.escenas).map(e => ({ id: s(e.id) || id(), titulo: s(e.titulo), texto: s(e.texto).replace(/\r\n?/g, '\n'), cuando: s(e.cuando) })); if (!r.escenas.length) r.escenas = [nuevaEscena()];
+  const E = new Set(r.escenas.map(e => e.id)), marca = m => ({ e: s(m.e), i: n(m.i), f: n(m.f), frase: s(m.frase), ...(m.rota ? { rota: true } : {}) });
+  r.crono = [...new Set(L(x.crono).filter(i => E.has(i)))]; r.escenas.forEach(e => r.crono.includes(e.id) || r.crono.push(e.id));
+  r.entes = L(x.entes).filter(e => s(e.nombre).trim()).map((e, k) => ({ id: s(e.id) || id(), nombre: e.nombre.trim(), otros: L(e.otros).filter(o => s(o).trim()), tipo: TIPOS[e.tipo] ? e.tipo : 'otro', nota: s(e.nota), color: Number.isInteger(e.color) ? Math.abs(e.color) % 8 : k % 8 }));
+  r.hilos = L(x.hilos).filter(k => E.has(k.e)).map(k => ({ id: s(k.id) || id(), ...marca(k), nota: s(k.nota), fin: k.fin && E.has(k.fin.e) ? marca(k.fin) : null }));
+  r.datos = L(x.datos).filter(d => E.has(d.e)).map(d => ({ id: s(d.id) || id(), ente: s(d.ente), ...marca(d) }));
+  r.ignorados = L(x.ignorados).filter(i => typeof i === 'string'); r.hablas = L(x.hablas).filter(Number.isInteger); return r;
+}
+function deEjemplo() {
+  const E = EJEMPLO, es = E.escenas.map(([t, c, x]) => nuevaEscena(t, x, c)), en = E.entes.map(e => ({ ...e, id: id() }));
+  const m = ([k, frase]) => { const i = es[k].texto.indexOf(frase); return { e: es[k].id, i, f: i + frase.length, frase }; };
+  return normaliza({ titulo: E.titulo, escenas: es, crono: E.crono.map(k => es[k].id), entes: en, hilos: E.hilos.map(k => ({ ...m(k.de), nota: k.nota, fin: k.a ? m(k.a) : null })), datos: E.datos.map(([a, k, f]) => ({ ente: en[a].id, ...m([k, f]) })) });
+}
+const total = x => x.escenas.reduce((a, e) => a + T.palabras(e.texto), 0);
+async function abre(x) {
+  await guarda(); h = normaliza(x); act = h.escenas[0].id; foco = enMundo = null; vista = 'escribir'; orden = 'lectura'; busca = ''; pregN = 0; hablaN = 0; bloqueada = false; cartel = null; ultVersion = null; memo = {};
+  if (h.dia?.d !== hoy()) h.dia = { d: hoy(), base: total(h) };
+  const u = localStorage.getItem('hilvanEn ' + h.id); if (u && h.escenas.some(e => e.id === u)) act = u;
+  history.replaceState(null, '', '#' + h.id); navigator.storage?.persist?.(); toca(); await guarda(); pinta(); buscaCopia();
+}
+const esc_ = i => h.escenas.find(e => e.id === i), ente = i => h.entes.find(e => e.id === i);
+const nomEsc = e => e.titulo || 'Escena ' + (h.escenas.indexOf(e) + 1) + ' sin título';
+const marcasDe = e => [...h.hilos, ...h.hilos.map(k => k.fin).filter(Boolean), ...h.datos].filter(m => m.e === e.id);
+function cambiaTexto(e, nuevo) { const a = e.texto; e.texto = nuevo; T.corre(marcasDe(e), a, nuevo); toca(); }
+function conVuelta(msj, f) { const antes = structuredClone(h), a = act; f(); toca(); pinta(); avisa(msj, 'Deshacer', () => { h = antes; act = a; toca(); pinta(); }); }
+
+// menciones, con memoria por escena
+let memo = {};
+const firma = () => h.entes.map(e => e.id + e.nombre + '|' + e.otros.join('|')).join('/');
+function menciones(e) {
+  const f = firma(); if (memo.f !== f) memo = { f, busca: T.buscador(h.entes), e: {} };
+  const k = memo.e[e.id]; if (k && k.t === e.texto) return k.r; const r = memo.busca(e.texto); memo.e[e.id] = { t: e.texto, r }; return r;
+}
+const enEscena = e => [...new Set(menciones(e).map(m => m.id))].map(ente).filter(Boolean);
+const sueltos = () => h.hilos.filter(k => !k.fin);
+function nuevos() {
+  let L = T.candidatos([...h.escenas.map(e => e.texto), ...h.entes.map(e => e.nota)], h.entes, h.ignorados);
+  const c = $('#texto'); if (c && document.activeElement === c && c.selectionStart === c.selectionEnd) { const w = (c.value.slice(0, c.selectionStart).match(/[\p{L}’']+$/u) || [])[0]; if (w) L = L.filter(x => !(x.n === 1 && x.nombre.endsWith(w))); }
+  return L;
+}
+const libre = () => { const u = Array(8).fill(0); h.entes.forEach(e => u[e.color]++); return u.indexOf(Math.min(...u)); };
+const suma = (nombre, tipo, otros = [], nota = '') => { const e = { id: id(), nombre, tipo, otros, nota, color: libre() }; h.entes.push(e); toca(); return e; };
+
+// ---------- preguntas ----------
+function preguntas() {
+  const L = [], e = esc_(act), k = h.escenas.indexOf(e), aca = enEscena(e), gente = aca.filter(x => x.tipo === 'persona'), donde = x => h.escenas.filter(s => menciones(s).some(m => m.id === x.id));
+  const pon = (t, ir) => L.push({ t, ir });
+  sueltos().forEach(s => { const d = k - h.escenas.indexOf(esc_(s.e)); if (d > 0) pon(`Dejaste sin resolver «${corta(s.frase, 90)}». ¿Alguien en esta escena sabe algo de eso y se lo calla?`, s); });
+  if (gente.length > 1) { pon(`¿Qué sabe ${gente[0].nombre} que ${gente[1].nombre} todavía no?`); pon(`Si ${gente[1].nombre} se fuera ahora mismo, ¿qué le quedaría sin decir a ${gente[0].nombre}?`); }
+  gente.forEach(g => { pon(`¿Qué quiere ${g.nombre} en este momento? ¿Y qué perdería con tal de conseguirlo?`); if (!g.nota) pon(`De ${g.nombre} no anotaste nada todavía. ¿Qué no le contaría a nadie?`); });
+  const P = h.entes.filter(x => x.tipo === 'persona');
+  P.forEach((a, i) => P.slice(i + 1).forEach(b => { const da = donde(a), db = donde(b); if (da.length && db.length && !da.some(s => db.includes(s))) pon(`${a.nombre} y ${b.nombre} nunca estuvieron en la misma escena. ¿Qué pasaría si se cruzaran?`); }));
+  h.entes.forEach(x => {
+    const d = donde(x), u = d.length && h.escenas.indexOf(d[d.length - 1]), art = x.nombre;
+    if (d.length && k - u >= 2) pon(`${art} no aparece desde «${nomEsc(d[d.length - 1])}». ¿Qué estuvo pasando ahí mientras tanto?`, { e: d[d.length - 1].id, ...menciones(d[d.length - 1]).filter(m => m.id === x.id).pop() });
+    if (d.length === 1 && h.escenas.length > 3) pon(`${art} aparece una sola vez. ¿Hace falta que vuelva?`, { e: d[0].id, ...menciones(d[0]).find(m => m.id === x.id) });
+    if (x.tipo === 'lugar' && d.length && !d.some(s => /\b(ol[íoe]|olor|huele|perfume|apesta)/i.test(s.texto))) pon(`Todavía no dijiste a qué huele ${art}.`);
+    if (x.tipo === 'lugar' && d.length) pon(`¿Qué se escucha en ${art} cuando nadie habla?`);
+  });
+  T.huecos(e.texto).forEach(u => pon(`Dejaste un hueco: «${u.s}». ¿Y si lo escribís mal ahora y lo arreglás después?`, { e: e.id, ...u }));
+  const ult = e.texto.trim(); if (ult) { const f = T.frase(ult, ult.length - 1).s; if (f && !f.includes('[')) pon(`Tu última frase es «${corta(f, 110)}». ¿Qué es lo que nadie espera que venga después?`); }
+  else { pon('¿Cuál es el último momento posible para empezar esta escena?'); pon('¿Qué cambia entre la primera línea de esta escena y la última?'); pon('¿Quién preferiría no estar acá?'); }
+  pon('¿Qué es lo peor que podría pasar ahora? ¿Y lo mejor, pero en el peor momento?');
+  // orden mezclado, pero siempre el mismo para la misma escena
+  const s = [...e.id].reduce((a, c) => a * 31 + c.charCodeAt(0) | 0, 7), r = t => Math.imul(s ^ [...t].reduce((a, c) => a * 33 + c.charCodeAt(0) | 0, 5), 2654435761) >>> 0;
+  return L.sort((a, b) => (r(a.t) + (a.ir ? 0 : 6e8)) - (r(b.t) + (b.ir ? 0 : 6e8)));
+}
+
+// ---------- pintar ----------
+const VISTAS = { escribir: 'Escribir', tela: 'Tela', mundo: 'Mundo', leer: 'Leer' };
+function pinta() {
+  $('#flota').hidden = true; if (!h) return entrada();
+  document.title = (h.titulo || 'Sin título') + ' · Hilván';
+  app.innerHTML = `<div id="cinta"></div><header class="barra"><button class="nada marca" data-a="inicio" title="Tus historias">Hilván</button><input type="text" id="titulo" aria-label="Título de la historia" placeholder="Historia sin título" value="${esc(h.titulo)}">
+  <nav class="vistas" aria-label="Vistas">${Object.entries(VISTAS).map(([k, v]) => `<button data-a="vista" data-v="${k}" ${k === vista ? 'aria-current="page"' : ''}>${v}</button>`).join('')}</nav>
+  <span class="estado suave chico" role="status">${estado}</span><button data-a="menu">Opciones</button></header><main id="v"></main>`;
+  pintaCinta(); ({ escribir, tela, mundo, leer })[vista]();
+}
+function pintaCinta() { const c = $('#cinta'); if (c) c.innerHTML = cartel ? `<div class="cinta" role="alert">${esc(cartel[0])}<button data-a="${cartel[1]}">${cartel[2]}</button></div>` : ''; }
+
+async function entrada() {
+  document.title = 'Hilván'; history.replaceState(null, '', location.pathname + location.search);
+  let L = [], falla = ''; try { L = (await tx('historias', 'readonly', s => s.getAll())).sort((a, b) => b.tocada - a.tocada); } catch (e) { falla = 'Este navegador no deja guardar (puede ser una ventana privada). Podés probar, pero no escribas nada que quieras conservar.'; }
+  app.innerHTML = `<main class="entrada"><svg class="bordado" viewBox="0 18 640 176" preserveAspectRatio="xMinYMid meet" role="img" aria-label="Hilván"><text x="8" y="172" class="tiza">Hilván</text><text x="8" y="172" class="puntada">Hilván</text></svg>
+  <h1>Escribí tu historia. El mundo se arma solo.</h1><p class="baj">Hilván lee lo que escribís y te tiene a mano quién es quién, qué dejaste sin resolver y dónde lo dijiste. Nunca escribe por vos.</p>
+  ${falla ? `<p class="baj" role="alert"><b>${falla}</b></p>` : ''}
+  <div class="fila"><button class="fuerte" data-a="nueva">Empezar una historia</button><button data-a="traer">Traer un texto</button><button data-a="ejemplo">Ver un ejemplo</button></div>
+  ${L.length ? `<section class="guardadas"><h2>Tus historias</h2><ul>${L.map(x => `<li><button class="abre" data-a="abrir" data-id="${esc(x.id)}"><b>${esc(x.titulo || 'Historia sin título')}</b><span class="suave">${plural(total(x), 'palabra', 'palabras')}, ${plural(x.escenas.length, 'escena', 'escenas')}. ${new Date(x.tocada).toLocaleDateString('es-AR', { day: 'numeric', month: 'long' })}</span></button><button class="nada" data-a="borraHistoria" data-id="${esc(x.id)}" aria-label="Borrar ${esc(x.titulo || 'historia sin título')}">Borrar</button></li>`).join('')}</ul></section>` : ''}
+  <p class="firma">Todo queda en este navegador: nada de lo que escribas sale de tu compu. Por eso conviene bajar una copia cada tanto. Hecho por Claude, la IA de Anthropic.</p></main>`;
+}
+
+// escribir
+function escribir() {
+  const e = esc_(act);
+  $('#v').innerHTML = `<button class="sale" data-a="sola">Volver</button><div class="taller"><aside class="riel" aria-label="Escenas"><input type="text" id="busca" placeholder="Buscar en la historia" aria-label="Buscar en la historia" value="${esc(busca)}"><div id="riel"></div></aside>
+  <section class="hoja"><div class="pagina"><input type="text" class="tit" id="tEsc" placeholder="Título de la escena" aria-label="Título de la escena" value="${esc(e.titulo)}">
+  <div class="cab"><input type="text" id="cuando" placeholder="¿Cuándo pasa?" aria-label="Cuándo pasa" value="${esc(e.cuando)}"><button class="nada chico" data-a="menuEscena">Escena</button><button class="nada chico" data-a="sola" style="white-space:nowrap">Sólo la hoja</button></div>
+  <div class="papel"><div class="espejo" id="espejo" aria-hidden="true"></div><textarea id="texto" lang="es" spellcheck="true" aria-label="Texto de la escena" placeholder="Escribí. Si te falta un dato, dejalo entre corchetes [así] y seguí."></textarea></div>
+  <div class="pie suave chico"><span id="cuenta"></span><span id="sigue"></span></div></div></section>
+  <aside class="margen" id="margen" aria-label="Lo que ya sabés"></aside></div><div class="movil"><button data-a="panel" data-p="riel">Escenas</button><button data-a="panel" data-p="margen">Lo que ya sabés</button></div>`;
+  $('#texto').value = e.texto; $('#texto').readOnly = bloqueada; espejo(); riel(); margen(); cuenta();
+  const k = h.escenas.indexOf(e), s = h.escenas[k + 1]; $('#sigue').innerHTML = s ? `<button class="link" data-a="escena" data-id="${s.id}">Sigue: ${esc(nomEsc(s))}</button>` : '<button class="link" data-a="nuevaEscena">Agregar otra escena</button>';
+  try { localStorage.setItem('hilvanEn ' + h.id, act); } catch {}
+}
+function espejo() {
+  const c = $('#espejo'); if (!c) return; const e = esc_(act), t = e.texto, R = [];
+  for (const m of menciones(e)) { const x = ente(m.id); if (x) R.push([m.i, m.f, 'n', x.color]); }
+  for (const u of T.huecos(t)) R.push([u.i, u.f, 'hu']);
+  for (const k of h.hilos) { if (k.e === e.id && !k.rota) R.push([k.i, k.f, k.fin ? 'at' : 'hi']); if (k.fin?.e === e.id && !k.fin.rota) R.push([k.fin.i, k.fin.f, 'at']); }
+  if (destello?.e === e.id) R.push([destello.i, destello.f, 'fl']);
+  const B = [...new Set([0, t.length, ...R.flatMap(r => [r[0], r[1]])])].sort((a, b) => a - b); let o = '';
+  R.sort((a, b) => a[0] - b[0]); let vivos = [], q = 0;
+  for (let k = 0; k < B.length - 1; k++) {
+    const a = B[k], b = B[k + 1]; while (q < R.length && R[q][0] <= a) vivos.push(R[q++]); vivos = vivos.filter(r => r[1] > a);
+    const s = esc(t.slice(a, b)); if (!vivos.length) { o += s; continue; }
+    const col = vivos.find(r => r[2] === 'n'), cl = [...new Set(vivos.map(r => r[2]))]; if (cl.includes('hi') || cl.includes('at')) cl.splice(cl.indexOf('n'), cl.includes('n') ? 1 : 0);
+    o += `<span class="${cl.join(' ')}"${col ? ` style="--c:var(--h${col[3]})"` : ''}>${s}</span>`;
+  }
+  c.innerHTML = o + '\n';
+}
+function rango(i, f) {
+  const w = document.createTreeWalker($('#espejo'), NodeFilter.SHOW_TEXT), r = document.createRange(); let n, p = 0, a = false;
+  while (n = w.nextNode()) { const l = n.length; if (!a && i <= p + l) { r.setStart(n, i - p); a = true; } if (a && f <= p + l) { r.setEnd(n, f - p); break; } p += l; } return r;
+}
+function riel() {
+  const c = $('#riel'); if (!c) return; const q = busca.trim();
+  if (q.length > 1) {
+    const L = [], b = q.toLocaleLowerCase('es'); for (const e of h.escenas) { const t = e.texto.toLocaleLowerCase('es'); for (let i = t.indexOf(b); i >= 0 && L.length < 60; i = t.indexOf(b, i + b.length)) L.push([e, i]); }
+    c.innerHTML = `<p class="suave chico" style="margin:12px 10px">${L.length ? plural(L.length, 'vez', 'veces') + (L.length === 60 ? ' o más' : '') : 'No aparece en ninguna escena.'}</p><ul class="hits">${L.map(([e, i]) => { const a = Math.max(0, i - 28), t = e.texto; return `<li><button data-a="ir" data-e="${e.id}" data-i="${i}" data-f="${i + q.length}">${a ? '…' : ''}${esc(t.slice(a, i))}<b>${esc(t.slice(i, i + q.length))}</b>${esc(t.slice(i + q.length, i + q.length + 34))}…</button></li>`; }).join('')}</ul>`; return;
+  }
+  c.innerHTML = `<ol class="escenas">${h.escenas.map(e => `<li draggable="true" data-d="${e.id}"><button data-a="escena" data-id="${e.id}" ${e.id === act ? 'aria-current="true"' : ''}><span class="t">${esc(nomEsc(e))}</span><small>${num(T.palabras(e.texto))}</small>${e.cuando ? `<small class="c">${esc(e.cuando)}</small>` : ''}</button></li>`).join('')}</ol><button data-a="nuevaEscena">Nueva escena</button>`;
+}
+function cuenta() { const c = $('#cuenta'); if (!c) return; const t = total(h), d = t - (h.dia?.base || 0); c.textContent = `${plural(T.palabras(esc_(act).texto), 'palabra', 'palabras')} acá, ${num(t)} en total${d > 0 ? `, ${num(d)} nuevas hoy` : ''}`; }
+function margen() {
+  const c = $('#margen'); if (!c || (c.contains(document.activeElement) && /INPUT|TEXTAREA/.test(document.activeElement.tagName))) return;
+  const e = esc_(act), k = h.escenas.indexOf(e), aca = enEscena(e), N = nuevos(), H = sueltos(), U = T.huecos(e.texto), R = T.rasgos(h.escenas, h.entes), f = foco && ente(foco), sc = c.scrollTop;
+  const vacia = !aca.length && !N.length && !H.length && !f;
+  c.innerHTML = (f ? `<div class="ficha" style="--c:var(--h${f.color})">${ficha(f, 5)}<div class="fila"><button data-a="cierraFicha">Cerrar ficha</button><button class="nada" data-a="verMundo" data-id="${f.id}">Ver completa</button></div></div>` : '')
+  + (vacia ? `<section><h2>Acá se junta lo que vas contando</h2><p class="suave">Cuando nombres a alguien o a un lugar, va a aparecer en este margen. No hace falta cargar nada antes.</p></section>` : '')
+  + (aca.length ? `<section><h2>En esta escena</h2><ul class="gente">${aca.filter(x => x.id !== foco).map(x => { const d = h.datos.filter(d => d.ente === x.id).pop(); return `<li style="--c:var(--h${x.color})"><button data-a="ficha" data-id="${x.id}"><span class="nombre">${esc(x.nombre)}</span>${x.nota || d ? `<p class="suave chico">${esc(x.nota || d.frase)}</p>` : ''}</button></li>`; }).join('')}</ul></section>` : '')
+  + R.map(r => { const n = ente(r.ente); return `<section class="pregunta"><p>${r.que === 'ojos' ? 'Los ojos' : r.que === 'barba' ? 'La barba' : 'El pelo'} de ${esc(n.nombre)}: ${esc(r.a.dicho)} en «${esc(nomEsc(esc_(r.a.e)))}», ${esc(r.b.dicho)} en «${esc(nomEsc(esc_(r.b.e)))}». ¿Es a propósito?</p><div class="fila">${irA(r.a, 'Ver una')}${irA(r.b, 'Ver la otra')}<button class="nada" data-a="aproposito" data-k="${esc(claveR(r))}">Sí, dejalo</button></div></section>`; }).filter((_, i) => !h.ignorados.includes(claveR(R[i]))).join('')
+  + (N.length ? `<section><h2>Nombres nuevos${N.length > 3 ? `<button class="link chico" data-a="todos">Sumar los ${N.length}</button>` : ''}</h2><ul class="nuevos">${N.slice(0, 8).map(n => `<li data-n="${esc(n.nombre)}"><b>${esc(n.nombre)}</b> <span class="suave chico">${n.n > 1 ? plural(n.n, 'vez', 'veces') : ''}</span><div class="fila">${n.de ? `<button class="cree" data-a="esEl" data-id="${n.de}">Es ${esc(ente(n.de).nombre)}</button>` : ''}${['persona', 'lugar', 'cosa'].map(t => `<button data-a="suma" data-t="${t}" class="${!n.de && n.tipo === t ? 'cree' : ''}">${TIPOS[t][0]}</button>`).join('')}<button class="link chico" data-a="ignora">No es nada</button></div></li>`).join('')}</ul>${N.length > 8 ? `<p class="suave chico">Y ${N.length - 8} más.</p>` : ''}</section>` : '')
+  + (H.length ? `<section><h2>Hilos sueltos</h2><ul class="hilos">${H.map(x => { const s = esc_(x.e), d = k - h.escenas.indexOf(s); return `<li>${x.rota ? `<span class="cita">«${esc(corta(x.frase, 120))}»</span>` : `<button class="cita" data-a="ir" data-e="${x.e}" data-i="${x.i}" data-f="${x.f}">«${esc(corta(x.frase, 120))}»</button>`}<input type="text" data-hilo="${x.id}" aria-label="Qué falta contar" placeholder="¿Qué falta contar?" value="${esc(x.nota)}"><span class="suave chico">${x.rota ? 'Borraste la frase.' : d > 0 ? `Hace ${plural(d, 'escena', 'escenas')}.` : d < 0 ? 'Más adelante.' : 'En esta escena.'}</span> <button class="link chico" data-a="sueltaHilo" data-id="${x.id}">Ya no importa</button></li>`; }).join('')}</ul></section>` : '')
+  + (U.length ? `<section><h2>Huecos para llenar</h2><ul class="hilos">${U.map(u => `<li><button class="cita" data-a="ir" data-e="${e.id}" data-i="${u.i}" data-f="${u.f}">${esc(corta(u.s, 140))}</button></li>`).join('')}</ul></section>` : '')
+  + `<section id="preg"><button data-a="trabado">Me trabé</button></section>`;
+  c.scrollTop = sc; if (pregN) pregunta();
+}
+const claveR = r => `rasgo ${r.ente} ${r.que} ${r.a.color} ${r.b.color}`;
+const irA = (m, t) => `<button data-a="ir" data-e="${m.e}" data-i="${m.i}" data-f="${m.f}">${t}</button>`;
+function pregunta() { const L = preguntas(), p = L[(pregN - 1) % L.length], c = $('#preg'); if (c) c.innerHTML = `<div class="pregunta"><p>${esc(p.t)}</p><div class="fila"><button data-a="trabado">Otra pregunta</button>${p.ir ? irA(p.ir, 'Ir ahí') : ''}<button class="nada" data-a="destrabado">Listo</button></div></div>`; }
+
+// ficha de una persona, un lugar o una cosa
+function ficha(x, tope) {
+  const F = h.datos.filter(d => d.ente === x.id), D = [];
+  for (const e of h.escenas) { const v = new Set(); for (const m of menciones(e)) if (m.id === x.id) { const s = T.frase(e.texto, m.i); if (!v.has(s.i)) { v.add(s.i); if (!F.some(d => d.e === e.id && !d.rota && d.i < s.f && d.f > s.i)) D.push({ ...s, e: e.id }); } } }
+  const con = h.entes.filter(o => o !== x).map(o => [o, h.escenas.filter(e => { const m = menciones(e); return m.some(q => q.id === x.id) && m.some(q => q.id === o.id); }).length]).filter(o => o[1]).sort((a, b) => b[1] - a[1]);
+  const nombra = T.buscador(h.entes), enNota = [...new Set(nombra(x.nota).map(m => m.id))].filter(i => i !== x.id).map(ente), laNombran = h.entes.filter(o => o !== x && nombra(o.nota).some(m => m.id === x.id));
+  const chips = L => `<div class="chips">${L.map(o => `<button class="link" data-a="${tope ? 'ficha' : 'verMundo'}" data-id="${o.id}">${esc(o.nombre)}</button>`).join('')}</div>`;
+  const li = (d, fija) => `<li>${d.rota ? `<span class="cita">${esc(d.frase)}</span>` : `<button class="cita" data-a="ir" data-e="${d.e}" data-i="${d.i}" data-f="${d.f}">${esc(corta(fija ? d.frase : d.s, 260))}</button>`}<button class="link chico" data-a="${fija ? 'desfija' : 'fija'}" data-id="${fija ? d.id : x.id}" data-e="${d.e}" data-i="${d.i}" data-f="${d.f}">${fija ? 'Soltar' : 'Fijar'}</button><span class="suave chico de">${esc(nomEsc(esc_(d.e)))}${d.rota ? '. La frase cambió en el texto.' : ''}</span></li>`;
+  const V = tope ? D.slice(-tope) : D;
+  return `<input type="text" class="nom" data-ente="${x.id}" data-c="nombre" aria-label="Nombre" value="${esc(x.nombre)}">
+  <div class="tipos" role="group" aria-label="Qué es">${Object.entries(TIPOS).map(([k, v]) => `<button data-a="tipo" data-id="${x.id}" data-t="${k}" aria-pressed="${x.tipo === k}">${v[0]}</button>`).join('')}</div>
+  <div><label for="nota-${x.id}">Lo que sabés y no está en el texto</label><textarea id="nota-${x.id}" data-ente="${x.id}" data-c="nota" lang="es">${esc(x.nota)}</textarea>${enNota.length ? chips(enNota) : ''}</div>
+  <div><label for="otros-${x.id}">También le dicen</label><input type="text" id="otros-${x.id}" data-ente="${x.id}" data-c="otros" placeholder="Apodos, separados por coma" value="${esc(x.otros.join(', '))}"></div>
+  ${F.length ? `<div><h2>Fijado</h2><ul class="dichos">${F.map(d => li(d, true)).join('')}</ul></div>` : ''}
+  ${V.length ? `<div><h2>${F.length ? 'También dijiste' : 'Lo que ya dijiste'}</h2><ul class="dichos">${V.map(d => li(d)).join('')}</ul>${D.length > V.length ? `<p class="suave chico">Las últimas ${V.length} de ${D.length}.</p>` : ''}</div>` : F.length ? '' : '<p class="suave">Todavía no aparece en ninguna escena.</p>'}
+  ${con.length ? `<div><h2>Comparte escenas con</h2>${chips(con.map(o => o[0]))}</div>` : ''}${laNombran.length ? `<div><h2>También en las notas de</h2>${chips(laNombran)}</div>` : ''}`;
+}
+
+// mundo
+function mundo() {
+  const x = enMundo && enMundo !== 'nombres' ? ente(enMundo) : null, N = nuevos();
+  $('#v').innerHTML = `<div class="mundo"><aside class="riel"><form id="nuevoEnte"><label for="nEnte">Sumar a mano</label><div class="fila" style="flex-wrap:nowrap"><input type="text" id="nEnte" autocomplete="off" placeholder="Nombre"><button>Sumar</button></div></form>
+  <button data-a="nombres" style="width:100%;margin-top:10px">Inventar nombres</button>
+  ${Object.entries(TIPOS).map(([k, v]) => { const L = h.entes.filter(e => e.tipo === k).sort((a, b) => a.nombre.localeCompare(b.nombre)); return L.length ? `<h2>${v[1]}</h2><ul>${L.map(e => `<li style="--c:var(--h${e.color})"><button data-a="verMundo" data-id="${e.id}" ${e === x ? 'aria-current="true"' : ''}><span class="nombre">${esc(e.nombre)}</span></button></li>`).join('')}</ul>` : ''; }).join('')}
+  ${N.length ? `<h2>Nombres nuevos</h2><p class="suave chico" style="margin-bottom:8px">${esc(corta(N.map(n => n.nombre).join(', '), 120))}</p><button data-a="todos">${N.length > 1 ? `Sumar los ${N.length}` : 'Sumarlo'}</button>` : ''}</aside>
+  <section class="der" id="der"></section></div>`; derecha();
+}
+function derecha() {
+  const x = enMundo && enMundo !== 'nombres' ? ente(enMundo) : null, c = $('#der');
+  if (enMundo === 'nombres') return inventar(c);
+  c.innerHTML = x ? `<div class="ficha" style="--c:var(--h${x.color});gap:24px">${ficha(x)}<div><button data-a="borraEnte" data-id="${x.id}">Sacar del mundo</button></div></div>`
+    : `<h1 style="font:700 34px/1.15 var(--prosa);margin-bottom:12px">${h.entes.length ? 'Elegí a alguien' : 'Tu mundo empieza vacío'}</h1><p class="suave" style="max-width:56ch">${h.entes.length ? 'Cada ficha junta sola todo lo que ya contaste en el texto. Lo que anotes acá también cuenta: si en una nota nombrás otro lugar, queda unido.' : 'Podés escribir y dejar que se llene solo, o empezar por acá: sumá un lugar, contá cómo es, y los nombres que uses en la nota van a pedir su propia ficha.'}</p>`;
+}
+function inventar(c) {
+  if (!h.hablas.length) { h.hablas.push(Math.random() * 1e6 | 0); toca(); } hablaN = Math.min(hablaN, h.hablas.length - 1);
+  const L = h.hablas.map(T.habla), H = L[hablaN], dice = Object.fromEntries(H.lex), ya = new Set(h.entes.map(e => e.nombre)), b = (x, t) => `<li><button data-a="tomaNombre" data-t="${t}" data-n="${esc(x.n)}" data-es="${esc(x.es || '')}" ${ya.has(x.n) ? 'disabled' : ''}>${esc(x.n)}${x.es ? `<small>${esc(x.es)}</small>` : ''}</button></li>`;
+  c.innerHTML = `<h1 style="font:700 34px/1.15 var(--prosa);margin-bottom:10px">Nombres de un mismo lugar</h1><p class="suave" style="margin-bottom:20px">Cada tierra habla distinto. Los nombres de una misma tierra gastaron sus palabras de la misma manera, por eso suenan parientes. Tocá uno para sumarlo a tu mundo.</p>
+  <div class="tipos" style="margin-bottom:22px">${L.map((x, i) => `<button data-a="habla" data-k="${i}" aria-pressed="${i === hablaN}">Tierra de ${esc(x.lugares[0].n)}</button>`).join('')}<button data-a="otraHabla">Otra tierra</button></div>
+  <p style="margin-bottom:26px;font:18px/1.6 var(--prosa)">Acá, a la noche le dicen <i>${esc(dice.noche)}</i>, al fuego <i>${esc(dice.fuego)}</i>, a la luna <i>${esc(dice.luna)}</i> y a un amigo <i>${esc(dice.amigo)}</i>.</p>
+  <div class="dos"><div><h2>Lugares</h2><ul class="voces">${H.lugares.map(x => b(x, 'lugar')).join('')}</ul></div><div><h2>Personas</h2><ul class="voces">${H.gente.map(x => b(x, 'persona')).join('')}</ul></div></div>
+  ${h.hablas.length > 1 ? `<div style="margin-top:28px"><button class="link" data-a="sacaHabla">Olvidar esta tierra</button></div>` : ''}`;
+}
+
+// tela
+function tela() {
+  const O = orden === 'crono' ? h.crono.map(esc_) : h.escenas, chico = innerWidth <= 940, X0 = chico ? 112 : 176, Y0 = 78, FI = 44, W = {}, P = {}; let x = X0;
+  for (const e of O) W[e.id] = 118 + Math.min(150, T.palabras(e.texto) / 5);
+  const estira = Math.max(1, (Math.min(document.documentElement.clientWidth, 1900) - X0 - 26) / O.reduce((a, e) => a + W[e.id], 0)); // si sobra pantalla, la tela la ocupa
+  for (const e of O) { P[e.id] = x; x += W[e.id] *= estira; }
+  const fin = x, filas = []; const px = (e, i) => P[e.id] + 12 + (W[e.id] - 24) * (e.texto.length ? Math.min(1, i / e.texto.length) : 0);
+  for (const n of h.entes) { const p = []; for (const e of O) for (const m of menciones(e)) if (m.id === n.id) { const q = px(e, m.i); if (!p.length || q - p[p.length - 1].x > 18) p.push({ x: q, e: e.id, i: m.i, f: m.f, s: T.frase(e.texto, m.i).s }); } if (p.length) filas.push({ n, p }); }
+  filas.sort((a, b) => a.p[0].x - b.p[0].x);
+  const Y1 = Y0 + Math.max(2, filas.length) * FI + 22, carr = [], cuelgan = []; let s = '', ro = '', co = '', cu = '';
+  O.forEach((e, k) => { co += `<button class="col" draggable="true" data-d="${e.id}" data-a="escena" data-id="${e.id}" style="left:${P[e.id]}px;width:${W[e.id]}px;height:${Y0 - 6}px"><span>${esc(nomEsc(e))}</span>${e.cuando ? `<small>${esc(e.cuando)}</small>` : ''}</button>`; if (k) s += `<line x1="${P[e.id]}" x2="${P[e.id]}" y1="${Y0 - 30}" y2="${Y1}" stroke="var(--linea)"/>`; });
+  filas.forEach(({ n, p }, k) => { const y = Y0 + 18 + k * FI + 6, c = `var(--h${n.color})`;
+    ro += `<button class="nombre" data-a="verMundo" data-id="${n.id}" data-fila="${n.id}" style="--c:${c};top:${y - 15}px">${esc(n.nombre)}</button>`;
+    s += `<g class="fila-h" data-fila="${n.id}" stroke="${c}"><line x1="${p[0].x}" x2="${p[p.length - 1].x}" y1="${y}" y2="${y}" stroke-width="1.5" opacity=".35"/>${p.map(q => `<line class="punt" data-a="ir" data-e="${q.e}" data-i="${q.i}" data-f="${q.f}" x1="${(q.x - 5.5).toFixed(1)}" x2="${(q.x + 5.5).toFixed(1)}" y1="${y + 1.5}" y2="${y - 1.5}"><title>${esc(corta(q.s, 200))}</title></line>`).join('')}</g>`; });
+  // hilos: los atados hacen un puente, los sueltos cuelgan
+  const lugar = (a, b, k) => { while (carr[k]?.some(r => a < r[1] && b > r[0])) k++; (carr[k] ||= []).push([a, b]); return k; };
+  const J = h.hilos.map(k => { const a = px(esc_(k.e), k.i); return { k, a, b: k.fin ? px(esc_(k.fin.e), k.fin.i) : a }; }).sort((p, q) => !p.k.fin - !q.k.fin || q.a - p.a); // de derecha a izquierda, así ningún hilo cruza el rótulo de otro
+  let hondo = 0, base = 0;
+  for (const { k, a, b } of J) {
+    const m0 = Math.min(a, b), m1 = Math.max(a, b), med = (a + b) / 2, l = k.fin ? lugar(Math.min(m0, med - 100), Math.max(m1, med + 100), 0) : lugar(a - 8, a + 206, base), y = Y1 + 44 + l * 76; if (k.fin) base = Math.max(base, J.some(j => !j.k.fin && j.a > m0 - 200 && j.a < m1 + 8) ? l + 1 : 0); hondo = Math.max(hondo, y);
+    if (k.fin) { s += `<path d="M${a} ${Y1}C${a} ${y + 6} ${b} ${y + 6} ${b} ${Y1}" fill="none" stroke="var(--hilo)" stroke-width="2.5" stroke-dasharray="9 6" stroke-linecap="round" opacity=".6"/><circle cx="${b}" cy="${Y1}" r="5" fill="var(--hilo)"/>`; }
+    else s += `<path d="M${a} ${Y1}c2 ${(y - Y1) * .4} -9 ${(y - Y1) * .6} -2 ${y - Y1}s7 26 0 44" fill="none" stroke="var(--hilo)" stroke-width="2.5" stroke-linecap="round"/><path d="M${a - 2} ${y + 43}l-5 11M${a - 2} ${y + 43}l1 12M${a - 2} ${y + 43}l6 9" stroke="var(--hilo)" stroke-width="1.4" stroke-linecap="round"/>`;
+    const d = k.fin || k; cu += `<button class="cuelga" data-a="ir" data-e="${d.e}" data-i="${d.i}" data-f="${d.f}" style="left:${k.fin ? med : a + 8}px;top:${k.fin ? y - 2 : y - 6}px${k.fin ? ';transform:translateX(-50%)' : ''}"><span>${esc(k.frase)}</span><small>${k.fin ? 'Atado' : esc(k.nota || 'Suelto')}</small></button>`;
+  }
+  const alto = (J.length ? hondo + 84 : Y1 + 20), sin = h.entes.length - filas.length;
+  $('#v').innerHTML = `<section class="telar"><div class="cab"><div><h1 style="font:700 30px/1.2 var(--prosa);margin-bottom:6px">La tela de tu historia</h1><p class="suave">Cada puntada es una vez que nombraste a alguien, en el lugar exacto del texto. Lo que cuelga en rojo todavía no lo resolviste.${chico ? '' : ' Arrastrá una escena para cambiarla de lugar.'}</p></div>
+  <div class="tipos" role="group" aria-label="Orden de las escenas"><button data-a="orden" data-o="lectura" aria-pressed="${orden === 'lectura'}">Como se lee</button><button data-a="orden" data-o="crono" aria-pressed="${orden === 'crono'}">Como pasó</button></div></div>
+  <div class="marco" tabindex="0" aria-label="Tela, se desplaza de costado"><div class="pano" style="width:${Math.max(fin + 20, ...J.map(j => j.k.fin ? 0 : j.b + 200))}px;height:${alto}px"><div class="rotulos">${ro}</div><svg width="100%" height="100%"><defs><pattern id="trama" width="6" height="6" patternUnits="userSpaceOnUse"><path d="M0 1h3M3 4h3M1 3v3M4 0v3" stroke="var(--tinta)" stroke-opacity=".09"/></pattern></defs><rect x="${X0}" y="${Y0}" width="${fin - X0}" height="${Y1 - Y0}" fill="var(--hoja)"/><rect x="${X0}" y="${Y0}" width="${fin - X0}" height="${Y1 - Y0}" fill="url(#trama)"/>${s}</svg>${co}${cu}</div></div>
+  <div class="cab" style="padding-top:14px"><p class="suave">${!filas.length ? 'La tela está lisa. Escribí y sumá los nombres que aparezcan en el margen: cada uno trae su hilo.' : sin ? `${sin === 1 ? 'Hay un nombre' : `Hay ${sin} nombres`} en tu mundo que todavía no ${sin === 1 ? 'aparece' : 'aparecen'} en el texto.` : ''}</p></div></section>`;
+}
+
+// leer
+function leer() {
+  const n = h.escenas.reduce((a, e) => a + T.huecos(e.texto).length, 0), t = total(h);
+  const l = s => esc(s).replace(/\[[^\]\n]{2,}\]/g, '<mark>$&</mark>');
+  $('#v').innerHTML = `<section class="leer"><div class="acc"><div class="fila"><button data-a="word">Bajar en Word</button><button data-a="txt">Bajar en texto</button><button data-a="imprime">Imprimir</button></div><p class="suave" style="margin-top:12px">${plural(t, 'palabra', 'palabras')}, unos ${plural(Math.max(1, Math.round(t / 220)), 'minuto', 'minutos')} de lectura.${n ? ` ${n === 1 ? 'Queda un hueco' : `Quedan ${n} huecos`} sin llenar.` : ''}</p></div>
+  <article><h1>${esc(h.titulo || 'Historia sin título')}</h1>${h.escenas.map((e, k) => (e.titulo ? `<h2>${esc(e.titulo)}</h2>` : k ? '<div class="corte"></div>' : '') + e.texto.split('\n').map(s => `<p>${l(s)}</p>`).join('')).join('')}</article></section>`;
+}
+
+// ---------- moverse ----------
+function ir(e, i, f) {
+  if (!esc_(e)) return; vista = 'escribir'; act = e; destello = { e, i, f }; const m = $('#margen')?.scrollTop, q = busca; pinta(); if (m) $('#margen').scrollTop = m;
+  const c = $('#texto'); c.focus({ preventScroll: true }); c.setSelectionRange(i, i); $('#flota').hidden = true;
+  const r = rango(i, f).getBoundingClientRect(); scrollTo({ top: scrollY + r.top - innerHeight * .35 });
+  clearTimeout(ir.t); ir.t = setTimeout(() => { destello = null; espejo(); }, 2600);
+}
+function mueve(quien, antesDe, lista) {
+  const L = lista === 'crono' ? h.crono : h.escenas.map(e => e.id), a = L.indexOf(quien); if (a < 0 || quien === antesDe) return; L.splice(a, 1); const b = antesDe ? L.indexOf(antesDe) : L.length; L.splice(b, 0, quien);
+  if (lista !== 'crono') { const m = Object.fromEntries(h.escenas.map(e => [e.id, e])); h.escenas = L.map(i => m[i]); } toca();
+}
+function avisa(t, b, f) { const a = $('#aviso'); a.innerHTML = `<span>${esc(t)}</span>${b ? `<button>${esc(b)}</button>` : ''}`; a.style.paddingRight = b ? '' : '17px'; if (b) $('button', a).onclick = () => { a.classList.remove('ve'); f(); }; a.classList.add('ve'); clearTimeout(avisa.t); avisa.t = setTimeout(() => a.classList.remove('ve'), b ? 9000 : 3500); }
+function dialogo(html) { const d = $('#dialogo'); d.innerHTML = html; if (!d.open) d.showModal(); return d; }
+const cierra = () => $('#dialogo').open && $('#dialogo').close();
+$('#dialogo').addEventListener('click', e => { if (e.target === e.currentTarget) cierra(); });
+
+function baja(nombre, datos, tipo) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([datos], { type: tipo })); a.download = nombre; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1e4); }
+const archivoN = () => (h.titulo || 'Historia sin título').replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ').trim().slice(0, 80) || 'Historia';
+const bajaCopia = () => baja(archivoN() + '.hilvan', JSON.stringify(h), 'application/json');
+async function trae(a) {
+  try {
+    const ext = a.name.split('.').pop().toLowerCase();
+    if (ext === 'hilvan' || ext === 'json') { const x = JSON.parse(await a.text()); if (!Array.isArray(x.escenas)) throw Error('no es una copia de Hilván'); if (await tx('historias', 'readonly', s => s.get(String(x.id))).catch(() => null)) { x.id = id(); x.titulo = (x.titulo || 'Historia') + ' (copia)'; } return abre(x); }
+    let t = ext === 'docx' ? await T.deWord(await a.arrayBuffer()) : new TextDecoder().decode(await a.arrayBuffer()), titulo = a.name.replace(/\.[^.]+$/, '');
+    if (t.includes('\ufffd')) t = new TextDecoder('windows-1252').decode(await a.arrayBuffer()); // archivos viejos de Windows
+    t = t.replace(/^\ufeff/, '').replace(/\u0001(.*)\n?/, (_, x) => { titulo = x; return ''; }).replace(/\u0001/g, '');
+    await abreTexto(titulo, t);
+  } catch (e) { console.error(e); avisa(`No pude leer ${a.name}. Probá con un Word (.docx) o un texto (.txt).`); }
+}
+async function abreTexto(titulo, t) { const es = T.parte(t).map(e => nuevaEscena(e.titulo, e.texto)); await abre({ titulo, escenas: es }); const n = nuevos().length; avisa(`${es.length === 1 ? 'Entró como una sola escena' : `Lo separé en ${es.length} escenas`}${n ? ` y encontré ${plural(n, 'nombre', 'nombres')}` : ''}.`); }
+
+function sumaTodos() { const L = nuevos(); conVuelta(`${plural(L.length, 'nombre sumado', 'nombres sumados')}. Revisá que cada uno sea lo que es.`, () => L.forEach(n => { if (n.de) ente(n.de).otros.push(n.nombre, ...n.otros); else suma(n.nombre, n.tipo, n.otros); })); }
+function marcaSel() { const c = $('#texto'); let i = c.selectionStart, f = c.selectionEnd; while (i < f && /\s/.test(c.value[i])) i++; while (f > i && /\s/.test(c.value[f - 1])) f--; return { e: act, i, f, frase: c.value.slice(i, f) }; }
+let sel = null;
+function trasMarca() { $('#flota').hidden = true; cierra(); toca(); const c = $('#texto'); if (c && sel) { c.focus(); c.setSelectionRange(sel.f, sel.f); } espejo(); margen(); }
+
+// ---------- lo que hace cada botón ----------
+const A = {
+  inicio: async () => { await guarda(); h = null; copia = null; cartel = null; pinta(); scrollTo(0, 0); },
+  nueva: () => abre({ titulo: '' }).then(() => $('#texto').focus()), ejemplo: () => abre(deEjemplo()),
+  abrir: async d => abre(await tx('historias', 'readonly', s => s.get(d.id))),
+  traer: () => dialogo(`<h2>Traer un texto</h2><p>Hilván separa las escenas por títulos o asteriscos y busca los nombres. Tu archivo original no se toca.</p><p><button class="fuerte" data-a="elige">Elegir archivo</button> <span class="suave">Word, texto o una copia de Hilván</span></p><label for="pega">O pegalo acá</label><textarea id="pega" rows="7" lang="es"></textarea><div class="fila" style="margin-top:12px"><button data-a="pegado">Usar este texto</button><button class="nada" data-a="cierra">Cancelar</button></div>`),
+  elige: () => $('#archivo').click(), pegado: () => { const t = $('#pega').value; if (!t.trim()) return $('#pega').focus(); cierra(); abreTexto('', t); }, cierra,
+  borraHistoria: async d => { const x = await tx('historias', 'readonly', s => s.get(d.id)); dialogo(`<h2>¿Borrar «${esc(x.titulo || 'Historia sin título')}»?</h2><p>Se borra de este navegador con todas sus versiones. No se puede deshacer.</p><div class="fila"><button class="fuerte" data-a="borraSi" data-id="${esc(d.id)}">Borrar historia</button><button data-a="cierra">Cancelar</button></div>`); },
+  borraSi: async d => { await tx('historias', 'readwrite', s => s.delete(d.id)); const V = await versiones(d.id); await tx('versiones', 'readwrite', s => { V.forEach(v => s.delete(v.k)); }); await tx('varios', 'readwrite', s => s.delete('copia ' + d.id)); cierra(); pinta(); },
+  vista: d => { vista = d.v; if (d.v === 'mundo' && foco && !enMundo) enMundo = foco; document.body.classList.remove('sola'); pinta(); scrollTo(0, 0); },
+  escena: d => { vista = 'escribir'; act = d.id; pregN = 0; pinta(); scrollTo(0, 0); }, ir: d => ir(d.e, +d.i, +d.f),
+  nuevaEscena: () => { const e = nuevaEscena(), k = h.escenas.findIndex(x => x.id === act); h.escenas.splice(k + 1, 0, e); h.crono.splice(h.crono.indexOf(act) + 1, 0, e.id); act = e.id; pregN = 0; toca(); pinta(); scrollTo(0, 0); $('#tEsc').focus(); },
+  sola: () => { document.body.classList.toggle('sola'); $('#texto').focus({ preventScroll: true }); },
+  panel: d => { const t = $('.taller'), c = 'ver-' + d.p, s = t.classList.contains(c); t.classList.remove('ver-riel', 'ver-margen'); if (!s) t.classList.add(c); },
+  menuEscena: () => { const k = h.escenas.findIndex(e => e.id === act), n = h.escenas.length; dialogo(`<h2>${esc(nomEsc(esc_(act)))}</h2><div class="lista"><button data-a="parte">Partir en dos<small>Donde está el cursor</small></button>${k ? '<button data-a="une">Unir con la anterior</button><button data-a="sube">Mover antes</button>' : ''}${k < n - 1 ? '<button data-a="baja">Mover después</button>' : ''}<button data-a="borraEscena">Borrar la escena</button></div><button data-a="cierra">Cerrar</button>`); },
+  parte: () => { const e = esc_(act), c = $('#texto').selectionStart, cola = e.texto.slice(c), sal = cola.length - cola.trimStart().length; cierra(); if (!c || !cola.trim()) return avisa('Poné el cursor donde querés cortar y probá de nuevo.');
+    conVuelta('Escena partida en dos.', () => { const n = nuevaEscena('', cola.trimStart(), e.cuando), d = c + sal; h.escenas.splice(h.escenas.indexOf(e) + 1, 0, n); h.crono.splice(h.crono.indexOf(e.id) + 1, 0, n.id);
+      for (const m of marcasDe(e)) if (m.i >= d) { m.e = n.id; m.i -= d; m.f -= d; } else if (m.f > c) { m.f = c; m.frase = e.texto.slice(m.i, c); if (!m.frase) m.rota = true; } e.texto = e.texto.slice(0, c).trimEnd(); for (const m of marcasDe(e)) if (m.f > e.texto.length) { m.f = e.texto.length; if (m.i >= m.f) m.rota = true; else m.frase = e.texto.slice(m.i, m.f); } act = n.id; }); },
+  une: () => { cierra(); conVuelta('Escenas unidas.', () => { const k = h.escenas.findIndex(e => e.id === act), a = h.escenas[k - 1], b = h.escenas[k], sep = a.texto && b.texto ? '\n\n' : '', d = a.texto.length + sep.length; for (const m of marcasDe(b)) { m.e = a.id; m.i += d; m.f += d; } a.texto += sep + b.texto; a.titulo ||= b.titulo; a.cuando ||= b.cuando; h.escenas.splice(k, 1); h.crono = h.crono.filter(i => i !== b.id); act = a.id; }); },
+  sube: () => { const k = h.escenas.findIndex(e => e.id === act); mueve(act, h.escenas[k - 1].id); cierra(); pinta(); }, baja: () => { const k = h.escenas.findIndex(e => e.id === act); mueve(act, h.escenas[k + 2]?.id); cierra(); pinta(); },
+  borraEscena: () => { cierra(); conVuelta('Escena borrada.', () => { const k = h.escenas.findIndex(e => e.id === act), i = act; h.escenas.splice(k, 1); if (!h.escenas.length) h.escenas.push(nuevaEscena()); h.crono = h.crono.filter(x => x !== i); h.escenas.forEach(e => h.crono.includes(e.id) || h.crono.push(e.id)); h.hilos = h.hilos.filter(x => x.e !== i); h.hilos.forEach(x => { if (x.fin?.e === i) x.fin = null; }); h.datos = h.datos.filter(x => x.e !== i); act = h.escenas[Math.max(0, k - 1)].id; }); },
+  // margen
+  ficha: d => { foco = d.id; document.activeElement?.blur(); margen(); $('#margen').scrollTop = 0; }, cierraFicha: () => { foco = null; margen(); },
+  verMundo: d => { enMundo = d.id; if (vista !== 'mundo') { vista = 'mundo'; pinta(); } else mundo(); scrollTo(0, 0); },
+  suma: (d, b) => { const n = b.closest('[data-n]').dataset.n, c = nuevos().find(x => x.nombre === n); suma(n, d.t, c?.otros || []); espejo(); margen(); }, esEl: (d, b) => { ente(d.id).otros.push(b.closest('[data-n]').dataset.n); toca(); espejo(); margen(); },
+  ignora: (d, b) => { h.ignorados.push(b.closest('[data-n]').dataset.n); toca(); margen(); }, aproposito: d => { h.ignorados.push(d.k); toca(); margen(); }, todos: sumaTodos,
+  sueltaHilo: d => conVuelta('Hilo olvidado.', () => h.hilos = h.hilos.filter(k => k.id !== d.id)),
+  trabado: () => { pregN++; pregunta(); }, destrabado: () => { pregN = 0; margen(); $('#texto').focus(); },
+  tipo: d => { ente(d.id).tipo = d.t; toca(); refresca(); },
+  fija: d => { const e = esc_(d.e); h.datos.push({ id: id(), ente: d.id, e: d.e, i: +d.i, f: +d.f, frase: e.texto.slice(+d.i, +d.f) }); toca(); refresca(); }, desfija: d => { h.datos = h.datos.filter(x => x.id !== d.id); toca(); refresca(); },
+  borraEnte: d => { enMundo = null; if (foco === d.id) foco = null; conVuelta('Ya no está en el mundo. El texto sigue igual.', () => { h.entes = h.entes.filter(e => e.id !== d.id); h.datos = h.datos.filter(x => x.ente !== d.id); }); },
+  // selección
+  hilo: () => { sel = marcaSel(); h.hilos.push({ id: id(), ...sel, nota: '', fin: null }); trasMarca(); avisa('Hilo suelto. Queda en el margen hasta que lo ates.'); },
+  ata: () => { sel = marcaSel(); dialogo(`<h2>¿Qué hilo se resuelve acá?</h2><p class="suave">«${esc(corta(sel.frase, 140))}»</p><div class="lista">${sueltos().map(k => `<button data-a="ataSi" data-id="${k.id}">«${esc(corta(k.frase, 100))}»<small>${esc(k.nota || nomEsc(esc_(k.e)))}</small></button>`).join('')}</div><button data-a="cierra">Cancelar</button>`); },
+  ataSi: d => { h.hilos.find(k => k.id === d.id).fin = sel; trasMarca(); avisa('Atado.'); },
+  anota: () => { sel = marcaSel(); const a = enEscena(esc_(act)), L = [...a, ...h.entes.filter(e => !a.includes(e))]; dialogo(`<h2>¿De quién habla?</h2><p class="suave">«${esc(corta(sel.frase, 140))}»</p><div class="lista">${L.map(e => `<button data-a="anotaSi" data-id="${e.id}"><span class="nombre" style="--c:var(--h${e.color})">${esc(e.nombre)}</span></button>`).join('')}</div><button data-a="cierra">Cancelar</button>`); },
+  anotaSi: d => { h.datos.push({ id: id(), ente: d.id, ...sel }); foco = d.id; trasMarca(); },
+  esNombre: () => { sel = marcaSel(); const e = suma(sel.frase, 'persona'); foco = e.id; trasMarca(); },
+  // mundo, tela
+  nombres: () => { enMundo = 'nombres'; mundo(); if (innerWidth <= 940) $('#der').scrollIntoView(); }, habla: d => { hablaN = +d.k; derecha(); }, otraHabla: () => { h.hablas.push(Math.random() * 1e6 | 0); hablaN = h.hablas.length - 1; toca(); derecha(); }, sacaHabla: () => { h.hablas.splice(hablaN, 1); hablaN = 0; toca(); derecha(); },
+  tomaNombre: d => { suma(d.n, d.t, [], d.es ? `En la lengua del lugar, «${d.es}».` : ''); const y = scrollY; mundo(); scrollTo(0, y); avisa(`${d.n} ya está en tu mundo.`); },
+  orden: d => { orden = d.o; tela(); },
+  // salir
+  word: () => baja(archivoN() + '.docx', T.aWord(h.titulo || 'Historia sin título', h.escenas), 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'),
+  txt: () => baja(archivoN() + '.txt', '\ufeff' + [h.titulo, ...h.escenas.map((e, k) => (e.titulo ? '# ' + e.titulo + '\n\n' : k ? '* * *\n\n' : '') + e.texto)].filter(Boolean).join('\n\n\n').replace(/\n/g, '\r\n'), 'text/plain'), imprime: () => print(),
+  menu: () => dialogo(`<h2>Opciones</h2><div class="lista"><button data-a="inicio2">Tus historias</button><button data-a="tema">${document.documentElement.dataset.tema === 'noche' ? 'Pasar a claro' : 'Pasar a oscuro'}</button><button data-a="word">Bajar en Word</button><button data-a="copia">Bajar una copia completa<small>Con el mundo, los hilos y todo. Se abre con "Traer un texto".</small></button>${'showSaveFilePicker' in window ? `<button data-a="enlaza">${copia ? 'Cambiar el archivo de copia' : 'Guardar siempre en un archivo'}<small>${copia ? 'Ahora se guarda en ' + esc(copia.a.name) : 'Hilván mantiene al día una copia en tu compu mientras escribís.'}</small></button>` : ''}<button data-a="versiones">Versiones anteriores<small>Volver a cómo estaba antes.</small></button></div><button data-a="cierra">Cerrar</button>`),
+  inicio2: () => { cierra(); A.inicio(); }, copia: bajaCopia,
+  tema: () => { const t = document.documentElement.dataset.tema = document.documentElement.dataset.tema === 'noche' ? 'dia' : 'noche'; try { localStorage.hilvanTema = t; } catch {} cierra(); },
+  enlaza: async () => { try { const a = await showSaveFilePicker({ suggestedName: archivoN() + '.hilvan', types: [{ description: 'Historia de Hilván', accept: { 'application/json': ['.hilvan'] } }] }); await tx('varios', 'readwrite', s => s.put(a, 'copia ' + h.id)); copia = { h: h.id, a }; cartel = null; pintaCinta(); cierra(); await copiaArchivo(structuredClone(h)); if (copia) avisa('Listo. ' + a.name + ' se actualiza solo.'); } catch (e) { if (e.name !== 'AbortError') avisa('No pude crear ese archivo.'); } },
+  retoma: async () => { const a = await tx('varios', 'readonly', s => s.get('copia ' + h.id)); if (a && await a.requestPermission({ mode: 'readwrite' }) === 'granted') { copia = { h: h.id, a }; cartel = null; pintaCinta(); copiaArchivo(structuredClone(h)); } },
+  versiones: async () => { await guarda(); const L = await versiones(h.id); dialogo(`<h2>Versiones anteriores</h2><p>${L.length ? 'Volver a una no borra la de ahora: también queda en esta lista.' : 'Todavía no hay. Mientras escribís se guarda una cada diez minutos.'}</p><div class="lista">${L.map(v => `<button data-a="vuelve" data-k="${v.k}">${new Date(v.t).toLocaleString('es-AR', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })}<small>${plural(total(v.foto), 'palabra', 'palabras')}</small></button>`).join('')}</div><button data-a="cierra">Cerrar</button>`); },
+  vuelve: async d => { const v = (await versiones(h.id)).find(x => x.k === +d.k); await version(structuredClone(h), true); cierra(); h = normaliza(v.foto); act = h.escenas.some(e => e.id === act) ? act : h.escenas[0].id; foco = enMundo = null; toca(); pinta(); avisa('Volviste a esa versión.'); },
+  recarga: async () => { const i = h.id, a = act; h = null; await abre(await tx('historias', 'readonly', s => s.get(i))); if (esc_(a)) { act = a; pinta(); } },
+};
+function refresca() { document.activeElement?.blur(); if (vista === 'mundo') mundo(); else { espejo(); margen(); } }
+document.addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (b && !b.disabled) { if (b.closest('#dialogo') && b.dataset.a !== 'cierra' && b.dataset.a.match(/^(word|copia)$/)) cierra(); A[b.dataset.a]({ ...b.dataset }, b); } else if (e.target.id === 'texto') tocaTexto(); });
+document.addEventListener('submit', e => { e.preventDefault(); if (e.target.id === 'nuevoEnte') { const n = $('#nEnte').value.trim(); if (!n) return; const ya = h.entes.find(x => x.nombre === n), tipo = T.candidatos([`Fue a ${n}.`], [], [])[0]?.tipo || 'persona'; enMundo = (ya || suma(n, tipo)).id; mundo(); $('#der textarea').focus(); } });
+$('#archivo').addEventListener('change', e => { const a = e.target.files[0]; e.target.value = ''; cierra(); if (a) trae(a); });
+addEventListener('dragover', e => { if (e.dataTransfer?.types.includes('Files')) e.preventDefault(); });
+addEventListener('drop', e => { const a = e.dataTransfer?.files[0]; if (a) { e.preventDefault(); cierra(); trae(a); } });
+
+// escribir de verdad
+let espera;
+document.addEventListener('beforeinput', e => { // dos guiones hacen una raya de diálogo
+  const c = e.target; if (c.id === 'texto' && e.inputType === 'insertText' && e.data === '-' && c.selectionStart === c.selectionEnd && c.value[c.selectionStart - 1] === '-') { e.preventDefault(); c.setSelectionRange(c.selectionStart - 1, c.selectionStart); document.execCommand('insertText', false, '—'); }
+});
+document.addEventListener('input', e => {
+  $('#aviso').classList.remove('ve'); // deshacer después de escribir se llevaría lo recién escrito
+  const c = e.target, d = c.dataset;
+  if (c.id === 'texto') { cambiaTexto(esc_(act), c.value); $('#flota').hidden = true; espejo(); clearTimeout(espera); espera = setTimeout(() => { if (vista === 'escribir' && h) { margen(); riel(); cuenta(); } }, 500); }
+  else if (c.id === 'titulo') { h.titulo = c.value; document.title = (h.titulo || 'Sin título') + ' · Hilván'; toca(); }
+  else if (c.id === 'tEsc') { esc_(act).titulo = c.value; toca(); riel(); } else if (c.id === 'cuando') { esc_(act).cuando = c.value; toca(); riel(); }
+  else if (c.id === 'busca') { busca = c.value; riel(); }
+  else if (d.hilo) { h.hilos.find(k => k.id === d.hilo).nota = c.value; toca(); }
+  else if (d.c === 'nota') { ente(d.ente).nota = c.value; toca(); }
+});
+document.addEventListener('change', e => {
+  const c = e.target, d = c.dataset; if (!d.ente) return; const x = ente(d.ente); if (!x) return;
+  if (d.c === 'otros') { x.otros = [...new Set(c.value.split(',').map(s => s.trim()).filter(Boolean))]; toca(); espejo(); }
+  if (d.c === 'nombre') { const n = c.value.trim(), v = x.nombre; if (!n) { c.value = v; return; } if (n === v) return; x.nombre = n; x.otros = x.otros.filter(o => o !== n); const veces = h.escenas.reduce((a, s) => a + T.buscador([{ id: 1, nombre: v }])(s.texto).length, 0); if (veces) x.otros.push(v); toca(); espejo(); if (veces) avisa(`En el texto dice ${v} ${plural(veces, 'vez', 'veces')}.`, 'Cambiarlo en todo', () => cambiaNombre(x.id, v, n)); if (vista === 'mundo') setTimeout(mundo); }
+  else if (vista === 'mundo' && d.c === 'otros') setTimeout(mundo);
+});
+document.addEventListener('focusout', e => { if (e.target.closest?.('#margen')) setTimeout(margen); });
+function cambiaNombre(i, v, n) { conVuelta(`Ahora dice ${n} en toda la historia.`, () => { const b = T.buscador([{ id: 1, nombre: v }]); for (const e of h.escenas) for (const m of b(e.texto).reverse()) cambiaTexto(e, e.texto.slice(0, m.i) + n + e.texto.slice(m.f)); const x = ente(i); x.otros = x.otros.filter(o => o !== v); }); }
+
+function tocaTexto() { const c = $('#texto'); if (c.selectionStart !== c.selectionEnd) return; const p = c.selectionStart, m = menciones(esc_(act)).find(m => p >= m.i && p <= m.f); if (m && foco !== m.id) { foco = m.id; margen(); $('#margen').scrollTop = 0; } }
+document.addEventListener('selectionchange', () => { clearTimeout(flota.t); flota.t = setTimeout(flota, 120); });
+function flota() {
+  const f = $('#flota'), c = $('#texto'); if (!c || document.activeElement !== c || c.selectionStart === c.selectionEnd || !c.value.slice(c.selectionStart, c.selectionEnd).trim()) { if (!f.contains(document.activeElement)) f.hidden = true; return; }
+  const t = c.value.slice(c.selectionStart, c.selectionEnd).trim(), corto = /^[^.,;:!?¡¿\n]{2,40}$/.test(t) && t.split(' ').length < 5 && !h.entes.some(e => e.nombre === t || e.otros.includes(t));
+  f.innerHTML = `<button data-a="hilo">Dejar un hilo</button>${sueltos().length ? '<button data-a="ata">Atar un hilo</button>' : ''}${h.entes.length ? '<button data-a="anota">Fijar en una ficha</button>' : ''}${corto ? '<button data-a="esNombre">Es un nombre</button>' : ''}`; f.hidden = false;
+  const r = rango(c.selectionStart, c.selectionEnd).getBoundingClientRect(), abajo = innerWidth <= 940 || r.top < 120; f.style.left = Math.max(8, Math.min(innerWidth - f.offsetWidth - 16, r.left)) + 'px'; f.style.top = scrollY + (abajo ? r.bottom + 12 : r.top - f.offsetHeight - 8) + 'px';
+}
+$('#flota').addEventListener('pointerdown', e => e.preventDefault());
+document.addEventListener('keydown', e => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's' && h) { e.preventDefault(); guarda(); }
+  if (e.key === 'Escape') { $('#flota').hidden = true; if (!$('#dialogo').open) document.body.classList.remove('sola'); }
+});
+
+// arrastrar escenas
+let lleva = null; const suelta = () => document.querySelectorAll('.encima').forEach(x => x.classList.remove('encima'));
+document.addEventListener('dragstart', e => { const l = e.target.closest?.('[data-d]'); if (l) { lleva = l.dataset.d; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', ''); } });
+document.addEventListener('dragover', e => { const l = lleva && e.target.closest?.('[data-d]'); if (l) { e.preventDefault(); suelta(); l.classList.add('encima'); } });
+document.addEventListener('drop', e => { const l = lleva && e.target.closest?.('[data-d]'); if (l) { e.preventDefault(); const L = vista === 'tela' && orden === 'crono' ? h.crono : h.escenas.map(x => x.id), a = L.indexOf(lleva), b = L.indexOf(l.dataset.d); mueve(lleva, a < b ? L[b + 1] : L[b], vista === 'tela' ? orden : 'lectura'); vista === 'tela' ? tela() : (riel(), margen()); } });
+document.addEventListener('dragend', () => { lleva = null; suelta(); });
+// en la tela, mirar un hilo apaga los demás
+const mira = e => { const p = $('.pano'); if (!p) return; const f = e.target.closest?.('[data-fila]')?.dataset.fila; p.classList.toggle('mira', !!f); p.querySelectorAll('.fila-h').forEach(g => g.classList.toggle('si', g.dataset.fila === f)); };
+document.addEventListener('pointerover', mira); document.addEventListener('focusin', mira);
+addEventListener('resize', () => { $('#flota').hidden = true; if (vista === 'tela' && h) tela(); });
+
+(async () => { const i = location.hash.slice(1), x = i && await tx('historias', 'readonly', s => s.get(i)).catch(() => null); if (x) await abre(x); else pinta(); })();
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+})();

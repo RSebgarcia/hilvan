@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,interactive-widget=resizes-content">
+<title>Hilván</title>
+<meta name="description" content="Una hoja para escribir historias que arma el mundo sola: quién es quién, qué quedó sin resolver y dónde lo dijiste.">
+<meta name="theme-color" content="#dfe5e2">
+<link rel="icon" href="icono.svg" type="image/svg+xml">
+<link rel="manifest" href="manifest.json">
+<link rel="stylesheet" href="estilo.css">
+<script>try{document.documentElement.dataset.tema=localStorage.hilvanTema||(matchMedia('(prefers-color-scheme:dark)').matches?'noche':'dia')}catch{}</script>
+</head>
+<body>
+<div id="app"></div>
+<div id="flota" role="toolbar" aria-label="Qué hacer con lo seleccionado" hidden></div>
+<div id="aviso" role="status" aria-live="polite"></div>
+<dialog id="dialogo"></dialog>
+<input type="file" id="archivo" accept=".docx,.txt,.md,.hilvan,.json" hidden>
+<script src="motor.js"></script>
+<script src="texto.js"></script>
+<script src="ejemplo.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

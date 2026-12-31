@@ -1,0 +1,37 @@
+# Hilván
+
+Una hoja para escribir historias que arma el mundo sola.
+
+Las herramientas para crear mundos suelen pedir que cargues fichas antes de escribir. Hilván va al revés: escribís, y de ahí salen las fichas.
+
+- **Reconoce los nombres.** Cuando aparece alguien o un lugar nuevo, lo ofrece en el margen. Un clic y tiene ficha, con todo lo que ya dijiste de él, frase por frase.
+- **Recuerda lo que prometiste.** Marcás una frase como hilo suelto y queda a la vista hasta que la atás con otra.
+- **Deja seguir.** Lo que falta averiguar va entre corchetes, `[así]`, y se junta en una lista.
+- **Muestra la tela.** Cada nombre es un hilo, cada mención una puntada en su lugar exacto. Se puede ver como se lee o como pasó.
+- **Inventa nombres parientes.** Los de una misma tierra vienen de las mismas raíces, gastadas por los mismos cambios de sonido. Usa el motor de [Deriva](https://github.com/RSebgarcia/deriva).
+- **Pregunta cuando te trabás.** Con lo que ya escribiste. Nunca escribe por vos.
+
+Lee y baja archivos de Word. Dos guiones seguidos hacen una raya de diálogo.
+
+## Dónde queda lo que escribís
+
+En el navegador, en esa compu. No hay servidor, ni cuenta, ni inteligencia artificial leyendo: el reconocimiento son reglas. Guarda versiones cada diez minutos y, en Chrome y Edge, puede mantener al día una copia en un archivo tuyo (Opciones, "Guardar siempre en un archivo"). Conviene usarlo: si se borran los datos del navegador, se borran las historias.
+
+## Límites
+
+Reconoce nombres por las mayúsculas y está pensado para el castellano, así que a veces duda o se equivoca de tipo. El control de contradicciones sólo mira color de ojos, pelo y barba.
+
+## Archivos
+
+| Archivo | Qué hace |
+|---|---|
+| `index.html`, `estilo.css`, `app.js` | La página |
+| `texto.js` | Lee el texto: nombres, frases, marcas, Word |
+| `motor.js` | Cambios de sonido, tomado de Deriva |
+| `ejemplo.js` | La historia de ejemplo |
+| `sw.js`, `manifest.json` | Que ande sin internet una vez publicada |
+| `prueba.js` | `node prueba.js` |
+
+Sin dependencias: se abre con doble clic en `index.html`. Tipografías Literata y Familjen Grotesk, licencia SIL Open Font.
+
+Hecho por Claude, la IA de Anthropic.
