@@ -24,8 +24,8 @@ function buscador(entes) {
 let leidas = new Map();
 function lee(t) {
   const minus = new Set(), medio = [], inicio = [];
-  for (const m of t.matchAll(/(?<![\p{L}])\p{Ll}[\p{L}\p{M}'’]*/gu)) minus.add(m[0]);
-  const tk = [...t.matchAll(/\p{L}[\p{L}\p{M}'’]*|\n|[^\s\p{L}]/gu)].map(m => ({ w: m[0], i: m.index, f: m.index + m[0].length }));
+  for (const m of t.matchAll(/(?<![\p{L}])\p{Ll}[\p{L}\p{M}'’´`]*/gu)) minus.add(m[0]);
+  const tk = [...t.matchAll(/\p{L}(?:[\p{L}\p{M}]|['’´`](?=\p{L}))*|\n|[^\s\p{L}]/gu)].map(m => ({ w: m[0], i: m.index, f: m.index + m[0].length }));
   const pegado = (a, b) => tk[b] && t.slice(tk[a].f, tk[b].i) === ' ', salta = w => ABREV.test(w) || NADA.test(w) || (COMUNES.has(w.toLowerCase()) && !/^(el|la|los|las)$/i.test(w));
   let ini = true;
   for (let k = 0; k < tk.length; k++) {
@@ -45,6 +45,23 @@ function lee(t) {
     k = j; ini = false;
   }
   return { minus, medio, inicio };
+}
+// El mismo nombre escrito de otra manera: Johnny, Jhonny y Jonny; Mar'loh y Marlo; Puerto Alto y Puertoalto.
+const claves = new Map(), clave = n => { let k = claves.get(n); if (k === undefined) { if (claves.size > 2e4) claves.clear(); claves.set(n, k = hazClave(n)); } return k; };
+const hazClave = n => n.normalize('NFD').replace(/[^\p{L}]/gu, '').toLowerCase().replace(/ph/g, 'f').replace(/h/g, '').replace(/y/g, 'i').replace(/z/g, 's').replace(/(.)\1+/g, '$1');
+// letras de diferencia, contando como una sola las dadas vuelta (Brnuo)
+function lejos(a, b) {
+  if (Math.abs(a.length - b.length) > 2) return 9;
+  let v, p = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) { const c = [i]; for (let j = 1; j <= b.length; j++) { c[j] = Math.min(p[j] + 1, c[j - 1] + 1, p[j - 1] + (a[i - 1] !== b[j - 1])); if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) c[j] = Math.min(c[j], v[j - 2] + 1); } v = p; p = c; }
+  return p[b.length];
+}
+// a es el más usado. Claudio y Claudia, u Orco y Orcos, no son errores: la última letra distinta no cuenta.
+function parecido(a, b) {
+  const x = clave(a.nombre), y = clave(b.nombre), l = Math.min(x.length, y.length); if (l < 4) return false; if (x === y) return true;
+  if (b.n * 3 > a.n || Math.abs(x.length - y.length) > 2 || l < 5 || a.nombre.split(' ').length !== b.nombre.split(' ').length || x.slice(0, l - 1) === y.slice(0, l - 1)) return false;
+  const d = lejos(x, y); if (d === 1) return l > (x.length === y.length ? 7 : 5) || (x.length === y.length && [...x].sort().join('') === [...y].sort().join(''));
+  return d === 2 && l > 9;
 }
 function candidatos(textos, entes, ignorados) {
   const ign = new Set((ignorados || []).map(s => s.toLowerCase())), L0 = textos.map(t => [t, leidas.get(t) || lee(t)]); leidas = new Map(L0);
@@ -74,8 +91,11 @@ function candidatos(textos, entes, ignorados) {
     if (resto * 4 > n || (/ del? /.test(g.nombre) && (g.nombre.split(' ').pop() === c.nombre || (n < 3 && c.n > 6) || n * 25 < c.n)) || (LUGAR.test(g.nombre.split(' ')[0]) && n * 4 < c.n)) continue; // "de Lotario" puede ser otro
     g.otros.push(c.nombre); g.n += c.n; g.usos.push(...c.usos); fuera.add(c);
   }
+  const V = L.filter(c => !fuera.has(c) && !sabido.has(c.nombre) && !ign.has(c.nombre.toLowerCase())).sort((a, b) => b.n - a.n);
+  V.forEach((c, k) => { const g = V.slice(0, k).find(g => !fuera.has(g) && parecido(g, c)); if (g) { g.otros.push(c.nombre, ...c.otros); g.n += c.n; g.usos.push(...c.usos); fuera.add(c); } });
+  const veces = new Map(L.map(c => [c.nombre, c.n]));
   return L.filter(c => !fuera.has(c) && !ign.has(c.nombre.toLowerCase()) && !sabido.has(c.nombre)).map(c => {
-    const par = conocidos.filter(k => dentro(c.nombre, k.n) || dentro(k.n, c.nombre));
+    let par = conocidos.filter(k => dentro(c.nombre, k.n) || dentro(k.n, c.nombre)); if (!par.length) par = conocidos.filter(k => parecido({ nombre: k.n, n: veces.get(k.n) || 0 }, c));
     const de = new Set(par.map(k => k.e.id)).size === 1 ? par[0].e.id : null;
     return { nombre: c.nombre, otros: c.otros.filter(o => !sabido.has(o)), n: c.n, tipo: adivina(c), de };
   }).sort((a, b) => b.n - a.n || a.nombre.localeCompare(b.nombre));
@@ -92,6 +112,14 @@ function adivina(c) {
     if (/^(el|la|los|las|un|una)$/i.test(a)) o += 2;
   }
   return l > p && l >= o ? 'lugar' : o > p ? 'cosa' : 'persona';
+}
+
+// Quién cuenta, si lo dice: "Aquí Mar'loh, informando" al empezar, o la firma al terminar.
+function firma(t, M) {
+  const a = M[0], z = M[M.length - 1]; if (!a) return null;
+  if (/^\s*aqu[ií],?\s+$/i.test(t.slice(0, a.i))) return a.id;
+  if (/\p{L}/u.test(t.slice(z.f))) return null; const antes = t.slice(0, z.i);
+  return /(?:^|\n)[\s*—–-]*(?:(?:el|la|yo|firma|firmado|atte|atentamente|tuy[oa])[\s,:.]+)*$/i.test(antes) || /(?:con (?:amor|cariño|afecto)|abrazos?|besos?|saludos|atte|atentamente|tuy[oa]|firmado)[\s,.:]+$/i.test(antes) ? z.id : null;
 }
 
 // Frase completa alrededor de una posición.
@@ -252,5 +280,5 @@ function habla(semilla) {
   const T = [...GENTE]; while (gente.length < 16 && T.length) { const w = G(di(T.splice(rnd() * T.length | 0, 1)[0])); if (w.length > 2 && !gente.some(g => g.n === w)) gente.push({ n: w }); }
   return { lugares, gente, lex };
 }
-root.Texto = { CURSIVA, desarma, buscador, candidatos, frase, huecos, palabras, corre, rasgos, parte, aWord, deWord, habla };
+root.Texto = { firma, CURSIVA, desarma, buscador, candidatos, frase, huecos, palabras, corre, rasgos, parte, aWord, deWord, habla };
 })(typeof window === 'undefined' ? globalThis : window);

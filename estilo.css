@@ -61,6 +61,8 @@ label{display:block;font-weight:600;font-size:14px;margin-bottom:5px}
 .pagina .tit{display:block;width:100%;resize:none;overflow:hidden;min-height:0;border:0;background:none;padding:0;font:700 31px/1.2 var(--prosa);letter-spacing:-.015em;border-radius:2px}
 .pagina .tit::placeholder{font-weight:400;opacity:.75}
 .pagina .cab{display:flex;gap:12px;align-items:center;margin:8px 0 30px}
+.pagina .cab select{width:auto;max-width:210px;border:0;background:none;padding:4px 0;color:var(--suave);text-overflow:ellipsis}.pagina .cab select[hidden]{display:none}
+.nuevos .yaesta{width:auto;max-width:100%;margin-top:6px;padding:4px 8px;font-size:14px;color:var(--suave)}
 .pagina .cab input{border:0;background:none;padding:4px 0;color:var(--suave);border-radius:2px}
 .papel{display:grid;font:19px/1.75 var(--prosa)}
 .papel>*{grid-area:1/1;margin:0;padding:0;border:0;font:inherit;letter-spacing:normal;white-space:pre-wrap;overflow-wrap:break-word;word-break:normal;tab-size:4}
@@ -206,7 +208,7 @@ dialog .lista small{display:block;color:var(--suave)}
  .hoja{padding-top:30px}.dos{grid-template-columns:1fr;gap:22px}
  .mundo .riel{position:static;height:auto;border-right:0;padding-bottom:20px}.mundo .der{padding-top:28px}
  .rotulos button{width:104px;padding-left:12px;font-size:14px}.telar .cab{padding:0 14px 18px}
- button{min-height:42px}.pagina .tit{font-size:26px}
+ button{min-height:42px}.pagina .tit{font-size:26px}.pagina .cab{flex-wrap:wrap;gap:4px 14px}.pagina .cab input{flex:1 1 100%}.pagina .cab select{flex:1 1 0;min-width:0;max-width:none}.aviso button,#aviso button{flex:none}
  input[type=text],textarea{font-size:16px}
 }
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}

@@ -7,6 +7,7 @@ Una hoja para escribir historias que arma el mundo sola.
 Las herramientas para crear mundos suelen pedir que cargues fichas antes de escribir. Hilván va al revés: escribís, y de ahí salen las fichas.
 
 - **Reconoce los nombres.** Cuando aparece alguien o un lugar nuevo, lo ofrece en el margen. Un clic y tiene ficha, con todo lo que ya dijiste de él, frase por frase.
+- **Entiende el desorden.** Junta el mismo nombre escrito de varias maneras (Johnny, Jhonny, Jonny), deja anotar los apodos y sabe quién cuenta cada escena, por la firma o porque se lo decís.
 - **Recuerda lo que prometiste.** Marcás una frase como hilo suelto y queda a la vista hasta que la atás con otra.
 - **Deja seguir.** Lo que falta averiguar va entre corchetes, `[así]`, y se junta en una lista.
 - **Muestra la tela.** Cada nombre es un hilo, cada mención una puntada en su lugar exacto. Se puede ver como se lee o como pasó.

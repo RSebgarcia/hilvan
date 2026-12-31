@@ -18,6 +18,15 @@ A.deepEqual(c('Dijo Nélida Barros. ' + 'Vino con Nélida. '.repeat(30)).map(x =
 A.equal(n('Habló el Capitán Flint. Miró a Flint.'), 'Capitán Flint:persona');
 A.equal(T.parte('Capítulo primero. Que trata de la condición y ejercicio del famoso hidalgo don Quijote de la Mancha\nEn un lugar.\nCapítulo II.\nEL VIAJE LARGO\n\nSalió.').map(e => e.titulo.slice(0, 26)).join('|'), 'Capítulo primero. Que trat|Capítulo II. El viaje larg');
 A.equal(T.parte('CAPÍTULO I\n\nEL PERRO DE EMA RUIZ\n\nLlegó Ema Ruiz con el perro.\n\nCAPÍTULO II\n\n"EMA" VUELVE\n\nY nada.').map(e => e.titulo).join('|'), 'CAPÍTULO I. El perro de Ema Ruiz|CAPÍTULO II. "Ema" vuelve');
+// el mismo nombre, escrito de varias maneras
+const v = t => T.candidatos([t], [], []).map(x => [x.nombre, ...x.otros].join('/') + x.n).join(' '), y = (n, k) => `Vimos a ${n}. `.repeat(k);
+A.equal(v(y('Johnny', 5) + y('Jhonny', 3) + y('Jonny', 1)), 'Johnny/Jhonny/Jonny9');
+A.equal(v(y('Marlo', 9) + y('Mar´loh', 3) + y('Mar’Loh', 2) + y('Malro', 1)), 'Marlo/Mar´loh/Mar’Loh/Malro15');
+A.equal(v(y('Tarenugh', 9) + y('Tarrenug', 1) + y('Tarennough', 1)), 'Tarenugh/Tarrenug/Tarennough11');
+for (const [p, q] of [['Boromar', 'Beremir'], ['Claudio', 'Claudia'], ['Daniel', 'Daniela'], ['Orco', 'Orcos'], ['Marta', 'Marea'], ['Camila', 'Capilla'], ['Marcela', 'Marchena'], ['Julián', 'Julia']]) A.equal(v(y(p, 9) + y(q, 1)), `${p}9 ${q}1`);
+A.equal(T.candidatos([y('Johnny', 5) + y('Jhonny', 3)], [{ id: 7, nombre: 'Johnny', otros: [] }], [])[0].de, 7);
+const fi = t => T.firma(t, T.buscador([{ id: 1, nombre: 'Elena' }, { id: 2, nombre: 'Bruno' }])(t));
+A.deepEqual(['Aquí Elena, informando. Vi a Bruno.', 'Vi a Bruno. Con amor, Elena.', 'Vi a Elena.\nEl Bruno', 'Hablé con Elena.', 'Vi a Bruno y me fui.', ''].map(fi), [1, 1, 2, null, null, null]);
 // marcas
 const m = (a, b, i, f) => { const k = { i, f, frase: a.slice(i, f) }; T.corre([k], a, b); return k; };
 A.equal(m('uno dos tres', 'cero uno dos tres', 4, 7).frase, 'dos');
