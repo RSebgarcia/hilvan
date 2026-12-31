@@ -27,6 +27,10 @@ for (const [p, q] of [['Boromar', 'Beremir'], ['Claudio', 'Claudia'], ['Daniel',
 A.equal(T.candidatos([y('Johnny', 5) + y('Jhonny', 3)], [{ id: 7, nombre: 'Johnny', otros: [] }], [])[0].de, 7);
 const fi = t => T.firma(t, T.buscador([{ id: 1, nombre: 'Elena' }, { id: 2, nombre: 'Bruno' }])(t));
 A.deepEqual(['Aquí Elena, informando. Vi a Bruno.', 'Vi a Bruno. Con amor, Elena.', 'Vi a Elena.\nEl Bruno', 'Hablé con Elena.', 'Vi a Bruno y me fui.', ''].map(fi), [1, 1, 2, null, null, null]);
+const de = t => T.destino(t, T.buscador([{ id: 1, nombre: 'Elena' }, { id: 2, nombre: 'Bruno' }])(t));
+A.deepEqual(['A mi querida Elena:\nVi a Bruno.', 'Querido Bruno, volví.', 'Carta a Elena\nHola.', 'Hola, Elena? No contesta.', 'Para Bruno era tarde.', 'Hola. Vi a Elena.', 'Querido diario: vino Elena.', ''].map(de), [1, 2, 1, 1, null, null, null, null]);
+const ra = (t, q) => T.rastro(t, q).map(m => t.slice(m.i, m.f));
+A.deepEqual(ra('El Cristál y los cristales. Microcristal.', 'cristal'), ['Cristál', 'cristal']); A.deepEqual(ra('Casa  vieja, casa', 'casa vieja'), ['Casa  vieja']); A.deepEqual(ra('una caña y la cana (x', 'cana'), ['cana']); A.deepEqual(ra('algo (x', '(x'), ['(x']); A.deepEqual(ra('nada', ' '), []);
 // marcas
 const m = (a, b, i, f) => { const k = { i, f, frase: a.slice(i, f) }; T.corre([k], a, b); return k; };
 A.equal(m('uno dos tres', 'cero uno dos tres', 4, 7).frase, 'dos');

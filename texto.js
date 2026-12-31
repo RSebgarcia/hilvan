@@ -122,6 +122,20 @@ function firma(t, M) {
   return /(?:^|\n)[\s*—–-]*(?:(?:el|la|yo|firma|firmado|atte|atentamente|tuy[oa])[\s,:.]+)*$/i.test(antes) || /(?:con (?:amor|cariño|afecto)|abrazos?|besos?|saludos|atte|atentamente|tuy[oa]|firmado)[\s,.:]+$/i.test(antes) ? z.id : null;
 }
 
+// A quién le escribe: "Querida Elena", "Carta a Bruno", "Hola, Elena?" al empezar.
+function destino(t, M) {
+  const a = M[0]; if (!a) return null; const antes = t.slice(0, a.i);
+  if (/^\s*(?:a (?:mi|mis) (?:muy )?querid[oa]s?|(?:mi |muy )?(?:querid|estimad|amad)[oa]s?(?: mí[oa])?|carta (?:a|para)),?\s+$/i.test(antes)) return a.id;
+  return /^\s*(?:hola|para),?\s+$/i.test(antes) && /^\s*[,:;.!?\n]/.test(t.slice(a.f)) ? a.id : null;
+}
+
+// Dónde más aparece una palabra: sin mirar tildes ni mayúsculas, y desde el comienzo ("cristal" trae "cristales").
+const llana = s => s.replace(/[À-Ýà-ý]/g, c => /ñ/i.test(c) ? c : c.normalize('NFD')[0]).replace(/\p{Lu}/gu, c => { const m = c.toLowerCase(); return m.length === c.length ? m : c; });
+function rastro(t, q) {
+  const b = llana(q.trim()).split(/\s+/).filter(Boolean).map(escapa).join('\\s+'); if (!b) return [];
+  return [...llana(t).matchAll(new RegExp(`(?<![\\p{L}\\p{N}])${b}`, 'gu'))].map(m => ({ i: m.index, f: m.index + m[0].length }));
+}
+
 // Frase completa alrededor de una posición.
 function frase(t, i) {
   let a = i, b = i;
@@ -280,5 +294,5 @@ function habla(semilla) {
   const T = [...GENTE]; while (gente.length < 16 && T.length) { const w = G(di(T.splice(rnd() * T.length | 0, 1)[0])); if (w.length > 2 && !gente.some(g => g.n === w)) gente.push({ n: w }); }
   return { lugares, gente, lex };
 }
-root.Texto = { firma, CURSIVA, desarma, buscador, candidatos, frase, huecos, palabras, corre, rasgos, parte, aWord, deWord, habla };
+root.Texto = { firma, destino, rastro, CURSIVA, desarma, buscador, candidatos, frase, huecos, palabras, corre, rasgos, parte, aWord, deWord, habla };
 })(typeof window === 'undefined' ? globalThis : window);
