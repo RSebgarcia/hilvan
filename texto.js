@@ -135,10 +135,13 @@ function rasgos(escenas, entes) {
 // Partir un texto largo en escenas: títulos, "Capítulo 3" o separadores.
 function parte(t) {
   const L = t.replace(/\r\n?/g, '\n').replace(/\u00a0/g, ' ').split('\n'), r = []; let act = { titulo: '', L: [] };
+  // capítulos que son sólo un número: valen si van en orden desde el 1 y hay al menos dos
+  const ROM = { I: 1, V: 5, X: 10, L: 50, C: 100 }, vale = s => /^\d+$/.test(s) ? +s : [...s].reduce((a, c, i) => a + (ROM[c] < (ROM[s[i + 1]] || 0) ? -ROM[c] : ROM[c]), 0), solos = new Set(); let va = 1;
+  L.forEach((l, k) => { const m = l.match(/^\s*(\d{1,3}|[IVXLC]{1,8})\s*[.)]?\s*$/); if (m && vale(m[1]) === va) { solos.add(k); va++; } }); if (va < 3) solos.clear();
   const cierra = () => { const texto = act.L.join('\n').replace(/^\n+|\s+$/g, ''); if (texto || act.titulo) r.push({ titulo: act.titulo, texto }); };
-  for (const l of L) {
+  for (const [k, l] of L.entries()) {
     const h = l.match(/^#{1,6}\s+(.+?)\s*#*$/), c = /^\s*(cap[ií]tulo|escena|parte|pr[óo]logo|ep[ií]logo)(\s+[\dIVXLC\p{L}]+)?\s*([.:\-—]\s*.{1,60})?$/iu.test(l) && l.trim().length < 80;
-    if (h || (c && !/[.!?]$/.test(l.trim()))) { cierra(); act = { titulo: (h ? h[1] : l).trim(), L: [] }; }
+    if (h || solos.has(k) || (c && !/[.!?]$/.test(l.trim()))) { cierra(); act = { titulo: (h ? h[1] : l).trim(), L: [] }; }
     else if (/^\s*([*#~\-–—•]\s*){3,}$/.test(l) || /^\s*[*#⁂]\s*$/.test(l)) { cierra(); act = { titulo: '', L: [] }; }
     else act.L.push(l);
   }
@@ -163,9 +166,10 @@ function zip(archivos) {
   v.setUint32(0, 0x06054b50, true); v.setUint16(8, archivos.length, true); v.setUint16(10, archivos.length, true); v.setUint32(12, tam, true); v.setUint32(16, pos, true);
   const T = [...P, ...D, fin], r = new Uint8Array(T.reduce((a, x) => a + x.length, 0)); let o = 0; for (const x of T) { r.set(x, o); o += x.length; } return r;
 }
+const CURSIVA = /\*(?=[^\s*])([^*\n]*?[^\s*])\*/g; // *así*
 const X = s => s.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 function aWord(titulo, escenas) {
-  const p = (t, est) => `<w:p>${est ? `<w:pPr><w:pStyle w:val="${est}"/></w:pPr>` : ''}${t ? `<w:r><w:t xml:space="preserve">${X(t)}</w:t></w:r>` : ''}</w:p>`;
+  const p = (t, est) => `<w:p>${est ? `<w:pPr><w:pStyle w:val="${est}"/></w:pPr>` : ''}${t.split(CURSIVA).map((s, k) => s && `<w:r>${k % 2 ? '<w:rPr><w:i/></w:rPr>' : ''}<w:t xml:space="preserve">${X(s)}</w:t></w:r>`).join('')}</w:p>`;
   const cuerpo = p(titulo, 'Title') + escenas.map((e, k) => (e.titulo ? p(e.titulo, 'Heading1') : k ? p('* * *', 'Corte') : '') + e.texto.split('\n').map(l => p(l)).join('')).join('');
   const NS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"', H = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
   const est = (id, nom, ppr, rpr) => `<w:style w:type="paragraph" w:styleId="${id}"><w:name w:val="${nom}"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr>${ppr}</w:pPr><w:rPr>${rpr}</w:rPr></w:style>`;
@@ -195,9 +199,14 @@ async function deWord(buf) {
   xml = xml.replace(/<mc:Fallback>[\s\S]*?<\/mc:Fallback>/g, '');
   return [...xml.matchAll(/<w:p(?: [^>]*)?(?:\/>|>([\s\S]*?)<\/w:p>)/g)].map(m => {
     const p = m[1] || '', est = (p.match(/<w:pStyle w:val="([^"]+)"/) || [])[1] || '';
-    const t = [...p.matchAll(/<w:t(?: [^>]*)?>([\s\S]*?)<\/w:t>|<w:(tab|br|cr)(?: [^>]*)?\/>/g)].map(x => x[2] ? (x[2] === 'tab' ? '\t' : '\n') : lee(x[1])).join('');
-    if (/^(title|t[ií]?tulo|puesto)$/i.test(est) && t.trim()) return '\u0001' + t;
-    return /^(heading|t[ií]?tulo|ttulo)\d/i.test(est) && t.trim() ? '# ' + t : t;
+    const tr = []; let it = false; // tramos de texto, con o sin cursiva
+    for (const x of p.matchAll(/<w:t(?: [^>]*)?>([\s\S]*?)<\/w:t>|<w:(tab|br|cr)(?: [^>]*)?\/>|<w:(r)(?: [^>]*)?>|<w:i(?: w:val="([^"]*)")?\s*\/>/g)) {
+      if (x[3]) it = false; else if (x[0].startsWith('<w:i')) it = !/^(0|false|off)$/.test(x[4] || '');
+      else { const s = x[2] ? (x[2] === 'tab' ? '\t' : '\n') : lee(x[1]), u = tr[tr.length - 1]; if (u && u.it === it) u.s += s; else tr.push({ it, s }); }
+    }
+    const t = tr.map(x => x.it && !x.s.includes('*') ? x.s.replace(/[^\n]+/g, l => l.replace(/^(\s*)(.*\S)(\s*)$/, '$1*$2*$3')) : x.s).join('');
+    if (/^(title|t[ií]?tulo|puesto)$/i.test(est) && t.trim()) return '\u0001' + t.replace(/\*/g, '');
+    return /^(heading|t[ií]?tulo|ttulo)\d/i.test(est) && t.trim() ? '# ' + t.replace(/\*/g, '') : t;
   }).join('\n');
 }
 
@@ -221,5 +230,5 @@ function habla(semilla) {
   const T = [...GENTE]; while (gente.length < 16 && T.length) { const w = G(di(T.splice(rnd() * T.length | 0, 1)[0])); if (w.length > 2 && !gente.some(g => g.n === w)) gente.push({ n: w }); }
   return { lugares, gente, lex };
 }
-root.Texto = { buscador, candidatos, frase, huecos, palabras, corre, rasgos, parte, aWord, deWord, habla };
+root.Texto = { CURSIVA, buscador, candidatos, frase, huecos, palabras, corre, rasgos, parte, aWord, deWord, habla };
 })(typeof window === 'undefined' ? globalThis : window);

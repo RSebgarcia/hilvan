@@ -25,9 +25,11 @@ A.equal(q.length, 1); A.equal(q[0].ente, 't'); A.equal(q[0].b.e, 2);
 A.equal(T.rasgos([{ id: 1, texto: 'Tobías, ojos grises. Tobías, ojos gris.' }], g).length, 0);
 // partir
 A.deepEqual(T.parte('Capítulo 1\nHola.\n\n***\n\nChau.\n# Final\nFin').map(e => e.titulo + '/' + e.texto), ['Capítulo 1/Hola.', '/Chau.', 'Final/Fin']);
+A.deepEqual(T.parte('1\nUno.\nTenía 2\n2\nDos.\nIII\nTres.').map(e => e.titulo), ['1', '2', 'III']);
+A.equal(T.parte('Contó:\n3\ny siguió.\n1\nFin').length, 1);
 A.equal(T.parte('Parte de la culpa era suya.\nSiguió.').length, 1);
 A.equal(T.huecos('fue [averiguar qué] y').length, 1); A.equal(T.palabras('—Sí —dijo 2 veces.'), 4);
 for (const s of [1, 2, 3, 4]) { const h = T.habla(s); console.log(s, h.lugares.map(x => x.n).join(' '), '|', h.gente.map(x => x.n).join(' ')); }
-(async () => { const w = T.aWord('Título & más', [{ titulo: 'Uno', texto: '—Hola <che>\n\nFin' }, { titulo: '', texto: 'Dos' }]);
-  const t = await T.deWord(w.buffer); console.log(JSON.stringify(t)); A(t.includes('—Hola <che>')); require('fs').writeFileSync(process.env.TEMP + '/hilvan.docx', w);
+(async () => { const w = T.aWord('Título & más', [{ titulo: 'Uno', texto: '—Hola <che>\n\nFue *muy raro*, dijo 2 * 3 * 4.\nFin' }, { titulo: '', texto: 'Dos' }]);
+  const t = await T.deWord(w.buffer); console.log(JSON.stringify(t)); A(t.includes('—Hola <che>')); A(t.includes('Fue *muy raro*, dijo 2 * 3 * 4.')); A(new TextDecoder().decode(w).includes('<w:i/></w:rPr><w:t xml:space="preserve">muy raro</w:t>')); require('fs').writeFileSync(process.env.TEMP + '/hilvan.docx', w);
   const g = Array.from({ length: 300 }, (_, i) => `Escena. Llegó Nélida Barros a Punta Rezago con Tobías ${i}. `.repeat(60)); const t0 = Date.now(); T.candidatos(g, [], []); console.log('200 mil palabras', Date.now() - t0, 'ms'); console.log('todo bien'); })();

@@ -10,10 +10,11 @@ Las herramientas para crear mundos suelen pedir que cargues fichas antes de escr
 - **Recuerda lo que prometiste.** Marcás una frase como hilo suelto y queda a la vista hasta que la atás con otra.
 - **Deja seguir.** Lo que falta averiguar va entre corchetes, `[así]`, y se junta en una lista.
 - **Muestra la tela.** Cada nombre es un hilo, cada mención una puntada en su lugar exacto. Se puede ver como se lee o como pasó.
+- **Se abre en caminos.** Una escena puede tener salidas ("si abren la puerta") que llevan a otras. Se ven como un mapa y se recorren de a una, para una partida de rol o un "elegí tu propia aventura". Quien escribe de corrido ni se entera.
 - **Inventa nombres parientes.** Los de una misma tierra vienen de las mismas raíces, gastadas por los mismos cambios de sonido. Usa el motor de [Deriva](https://github.com/RSebgarcia/deriva).
 - **Pregunta cuando te trabás.** Con lo que ya escribiste. Nunca escribe por vos.
 
-Lee y baja archivos de Word. Dos guiones seguidos hacen una raya de diálogo.
+Lee y baja archivos de Word. Dos guiones seguidos hacen una raya de diálogo, y entre asteriscos va la *cursiva* (Ctrl+I).
 
 ## Dónde queda lo que escribís
 
