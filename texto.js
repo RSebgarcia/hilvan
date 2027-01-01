@@ -294,5 +294,5 @@ function habla(semilla) {
   const T = [...GENTE]; while (gente.length < 16 && T.length) { const w = G(di(T.splice(rnd() * T.length | 0, 1)[0])); if (w.length > 2 && !gente.some(g => g.n === w)) gente.push({ n: w }); }
   return { lugares, gente, lex };
 }
-root.Texto = { firma, destino, rastro, CURSIVA, desarma, buscador, candidatos, frase, huecos, palabras, corre, rasgos, parte, aWord, deWord, habla };
+root.Texto = { firma, destino, rastro, llana, CURSIVA, desarma, buscador, candidatos, frase, huecos, palabras, corre, rasgos, parte, aWord, deWord, habla };
 })(typeof window === 'undefined' ? globalThis : window);

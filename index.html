@@ -9,13 +9,21 @@
 <link rel="icon" href="icono.svg" type="image/svg+xml">
 <link rel="manifest" href="manifest.json">
 <link rel="stylesheet" href="estilo.css">
-<script>try{document.documentElement.dataset.tema=localStorage.hilvanTema||(matchMedia('(prefers-color-scheme:dark)').matches?'noche':'dia')}catch{}</script>
+<script>try{document.documentElement.dataset.tema=localStorage.hilvanTema||(matchMedia('(prefers-color-scheme:dark)').matches?'noche':'dia')}catch{}try{document.documentElement.dataset.letra=localStorage.hilvanLetra||''}catch{}</script>
 </head>
 <body>
+<svg hidden>
+<symbol id="i-izq" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M9 4v16"/></symbol>
+<symbol id="i-der" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M15 4v16"/></symbol>
+<symbol id="i-lupa" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m21 21-6-6"/></symbol>
+<symbol id="i-volver" viewBox="0 0 24 24"><path d="M5 12h14M5 12l6 6M5 12l6-6"/></symbol>
+<symbol id="i-mas" viewBox="0 0 24 24"><path stroke-width="2.6" d="M5 12h.01M12 12h.01M19 12h.01"/></symbol>
+</svg>
 <div id="app"></div>
 <div id="flota" role="toolbar" aria-label="Qué hacer con lo seleccionado" hidden></div>
 <div id="aviso" role="status" aria-live="polite"></div>
 <dialog id="dialogo"></dialog>
+<div id="menu" popover></div>
 <input type="file" id="archivo" accept=".docx,.txt,.md,.hilvan,.json" hidden>
 <script src="motor.js"></script>
 <script src="texto.js"></script>

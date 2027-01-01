@@ -16,6 +16,14 @@ Las herramientas para crear mundos suelen pedir que cargues fichas antes de escr
 - **Inventa nombres parientes.** Los de una misma tierra vienen de las mismas raíces, gastadas por los mismos cambios de sonido. Usa el motor de [Deriva](https://github.com/RSebgarcia/deriva).
 - **Pregunta cuando te trabás.** Con lo que ya escribiste. Nunca escribe por vos.
 
+## Moverse
+
+- **Ctrl+K** lleva a cualquier escena, nombre, frase o acción.
+- **Atrás** vuelve a la pantalla anterior, a la misma altura. Cada escena recuerda por dónde ibas, y la historia se abre donde la dejaste.
+- Los costados se abren y se cierran. En el celular son cajones, y las vistas quedan abajo, al alcance del pulgar.
+- **Alt+↑** y **Alt+↓** cambian de escena, **Ctrl+Enter** agrega una y **Alt+1** a **Alt+5** cambian de vista.
+- En "Leer", doble clic en un párrafo abre ese lugar para corregirlo.
+
 Lee y baja archivos de Word. Dos guiones seguidos hacen una raya de diálogo, y entre asteriscos va la *cursiva* (Ctrl+I).
 
 ## Dónde queda lo que escribís
