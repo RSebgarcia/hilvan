@@ -163,11 +163,13 @@ button.cita:hover{color:var(--hilo)}
 .pano svg{position:absolute;inset:0;overflow:visible}
 .fila-h{transition:opacity .3s var(--curva)}
 .pano.mira .fila-h:not(.si){opacity:.13}
-.punt{stroke-width:6;stroke-linecap:round;cursor:pointer}.punt:hover{stroke-width:10}
-.cuelga{position:absolute;width:auto;max-width:190px;font:16px/1.35 var(--prosa);text-align:left;border:0;background:var(--tela);padding:0 4px;min-height:0;border-radius:2px}
-.cuelga span{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.cuelga:hover{color:var(--hilo)}.cuelga small{font:13px/1.3 var(--ui);color:var(--suave);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-
+.celda{fill:transparent;cursor:pointer}.celda:hover{fill:var(--hilo);fill-opacity:.1}.hebra{pointer-events:none}.nudo{cursor:pointer}.nudo:hover circle:first-of-type{fill:var(--hilo);fill-opacity:.16}
+.rotulos .rot{width:280px;padding:0 14px 0 24px;display:flex;flex-direction:column;justify-content:center;white-space:normal;line-height:1.2}.rot span{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-weight:600;font-size:15px}.rot small{color:var(--suave);font-size:13px}.rot:hover span{color:var(--hilo)}
+.telar select{width:auto;max-width:200px;padding:5px 9px;min-height:36px}.vacioT{padding:6vh 24px;max-width:660px}.vacioT p{font:19px/1.6 var(--prosa);margin-bottom:12px}.vacioT .suave{font:16px/1.5 var(--ui)}.vacioT svg{display:block;width:min(520px,100%);margin-bottom:26px}
+.unHilo{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 6px}.unHilo .icono{width:34px;min-height:34px}
+.nomH{font:700 21px/1.3 var(--prosa)!important;resize:none;field-sizing:content}.pasosH{margin:16px 0}.pasosH li{padding:9px 0;border-top:1px solid var(--linea)}.pasosH li:first-child{border-top:0}.pasosH .link{text-align:left}.pasosH .cita{display:block;margin-top:3px}.pasosH .link+.link{margin-left:10px}.dosH{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:16px}#menu p{padding:6px 10px 4px}
+.tipos .mas{border-style:dashed}.pliega{width:100%;border:0;background:none;padding:2px 10px 2px 0;min-height:32px;display:flex;justify-content:space-between;align-items:center;font-weight:700;text-align:left}.pliega:hover{color:var(--hilo)}.pliega[aria-expanded=false]{color:var(--suave)}
+#nuevaEtq{flex-wrap:nowrap;margin-bottom:14px;max-width:520px}.etqs{max-width:520px}.etqs li{display:grid;grid-template-columns:minmax(0,1fr) auto 40px;gap:12px;align-items:center;padding:5px 0;border-top:1px solid var(--linea)}.etqs li:first-child{border-top:0}.etqs input{border-color:transparent;background:none;font-weight:600}.etqs input:hover{border-color:var(--linea)}
 .retazo{position:absolute;background:var(--hoja);border:1px solid var(--linea);border-radius:var(--r)}
 .retazo>button{display:grid;grid-template-columns:1fr auto;gap:4px 8px;align-content:start;width:100%;height:72px;min-height:0;border:0;background:none;text-align:left;padding:12px 14px 0}
 .retazo span{font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.retazo small{color:var(--suave);font-size:13px;line-height:23px}
@@ -244,7 +246,7 @@ dialog .lista small{display:block;color:var(--suave)}
  .salidas li{grid-template-columns:1fr auto auto;padding:10px 0}.salidas input{grid-column:1/-1}
  .hoja{padding-top:26px}.gran{font-size:25px}.telar .cab p{font-size:14px}.dos{grid-template-columns:1fr;gap:22px}
  .mundo .riel{position:static;height:auto;border-right:0;padding-bottom:20px}.mundo .der{padding-top:10px}.mundo.con .riel,.mundo:not(.con) .der{display:none}.alMundo{display:flex;align-items:center;gap:8px;margin:0 0 14px -10px}
- .rotulos button{width:104px;padding-left:12px;font-size:14px}.telar .cab{padding:0 14px 18px}
+ .rotulos .rot{width:126px;padding:0 6px 0 12px}.rot span{font-size:14px}.dosH{grid-template-columns:1fr}.telar .cab{padding:0 14px 18px}
  button{min-height:42px}.pagina .tit{font-size:26px}.pagina .cab{flex-wrap:wrap;gap:4px 14px}.pagina .cab input{flex:1 1 100%}.pagina .cab select{flex:1 1 0;min-width:0;max-width:none}.aviso button,#aviso button{flex:none}
  input[type=text],textarea{font-size:16px}
 }

@@ -169,7 +169,7 @@ const COLOR = 'verdes?|negr[oa]s?|azul(?:es)?|celestes?|marr[oó]n(?:es)?|gris(?
 const RASGO = new RegExp(`(?<![\\p{L}])(ojos|pelo|cabello|barba)\\s+(?:(?!no )\\p{L}+\\s+){0,2}?(${COLOR})(?![\\p{L}])`, 'giu');
 const raiz = c => c.toLowerCase().replace('marrones', 'marrón').replace('marron', 'marrón').replace('azules', 'azul').replace('grises', 'gris').replace(/s$/, m => 's').replace(/^(?!gris$)(.*?)s$/, '$1').replace(/a$/, 'o');
 function rasgos(escenas, entes) {
-  const gente = entes.filter(e => e.tipo === 'persona'), busca = buscador(gente), todo = new Map();
+  const gente = entes.filter(e => e.tags ? e.tags.includes('persona') : e.tipo === 'persona'), busca = buscador(gente), todo = new Map();
   for (const e of escenas) for (const m of e.texto.matchAll(RASGO)) {
     const ini = e.texto.lastIndexOf('\n', m.index) + 1, fr = frase(e.texto, m.index);
     const antes = busca(e.texto.slice(ini, m.index)).pop(), en = busca(fr.s)[0], quien = antes || en;

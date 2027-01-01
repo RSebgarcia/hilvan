@@ -3,7 +3,10 @@
 const T = Texto, $ = (s, r = document) => r.querySelector(s), app = $('#app');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const id = () => crypto.getRandomValues(new Uint32Array(2)).reduce((a, x) => a + x.toString(36), '');
-const TIPOS = { persona: ['Persona', 'Personas'], lugar: ['Lugar', 'Lugares'], cosa: ['Cosa', 'Cosas'], grupo: ['Grupo', 'Grupos'], otro: ['Otro', 'Lo demás'] };
+// Con estas arranca cada historia; después se agregan, se cambian y se sacan. Las tres fijas son las que Hilván reconoce en el texto.
+const BASE = [['persona', 'Persona'], ['lugar', 'Lugar'], ['cosa', 'Objeto'], ['grupo', 'Grupo'], ['deidad', 'Deidad'], ['monumento', 'Monumento'], ['mito', 'Mito'], ['leyenda', 'Leyenda']].map(([id, nombre]) => ({ id, nombre })), FIJAS = ['persona', 'lugar', 'cosa'];
+const varios = n => /\s|s$/.test(n) ? n : /[aeiouáéó]$/i.test(n) ? n + 's' : n.replace(/ón$/, 'on').replace(/z$/, 'c') + 'es';
+const tiene = (x, t) => !!x && x.tags.includes(t), etq = i => h.etiquetas.find(t => t.id === i), dicen = x => x.tags.map(i => etq(i).nombre).join(', ');
 const num = n => n.toLocaleString('es-AR'), plural = (n, a, b) => num(n) + ' ' + (n === 1 ? a : b);
 const corta = (s, n) => s.length > n ? s.slice(0, n).replace(/\s+\S*$/, '') + '…' : s;
 const hoy = () => { const d = new Date(); return [d.getFullYear(), d.getMonth() + 1, d.getDate()].join('-'); };
@@ -63,11 +66,14 @@ function normaliza(x) {
   const r = { id: s(x.id) || id(), titulo: s(x.titulo), creada: n(x.creada) || Date.now(), tocada: n(x.tocada) || Date.now(), dia: x.dia && typeof x.dia.d === 'string' ? { d: x.dia.d, base: n(x.dia.base) } : null };
   r.escenas = L(x.escenas).map(e => ({ id: s(e.id) || id(), titulo: s(e.titulo), texto: s(e.texto).replace(/\r\n?/g, '\n'), cuando: s(e.cuando), narra: s(e.narra), salidas: L(e.salidas).map(k => ({ id: s(k.id) || id(), texto: s(k.texto), a: s(k.a) || null })), fin: !!e.fin })); if (!r.escenas.length) r.escenas = [nuevaEscena()];
   const E = new Set(r.escenas.map(e => e.id)); r.escenas.forEach(e => e.salidas.forEach(k => { if (!E.has(k.a)) k.a = null; }));
-  const marca = m => ({ e: s(m.e), i: n(m.i), f: n(m.f), frase: s(m.frase), ...(m.rota ? { rota: true } : {}) });
+  // una marca sin frase vale por la escena entera
+  const marca = m => ({ e: s(m.e), i: n(m.i), f: n(m.f), frase: s(m.frase), ...(m.rota && s(m.frase) ? { rota: true } : {}) });
   r.crono = [...new Set(L(x.crono).filter(i => E.has(i)))]; r.escenas.forEach(e => r.crono.includes(e.id) || r.crono.push(e.id));
-  r.entes = L(x.entes).filter(e => s(e.nombre).trim()).map((e, k) => ({ id: s(e.id) || id(), nombre: e.nombre.trim(), otros: L(e.otros).filter(o => s(o).trim()), tipo: TIPOS[e.tipo] ? e.tipo : 'otro', nota: s(e.nota), color: Number.isInteger(e.color) ? Math.abs(e.color) % 8 : k % 8 }));
+  r.etiquetas = L(x.etiquetas).filter(t => s(t.nombre).trim() && s(t.id)).map(t => ({ id: t.id, nombre: t.nombre.trim() })); if (!r.etiquetas.length) r.etiquetas = structuredClone(BASE); for (const f of BASE) if (FIJAS.includes(f.id) && !r.etiquetas.some(t => t.id === f.id)) r.etiquetas.push({ ...f });
+  const Q = new Set(r.etiquetas.map(t => t.id));
+  r.entes = L(x.entes).filter(e => s(e.nombre).trim()).map((e, k) => ({ id: s(e.id) || id(), nombre: e.nombre.trim(), otros: L(e.otros).filter(o => s(o).trim()), tags: [...new Set(Array.isArray(e.tags) ? e.tags : [e.tipo])].filter(t => Q.has(t)), nota: s(e.nota), color: Number.isInteger(e.color) ? Math.abs(e.color) % 8 : k % 8 }));
   const G = new Set(r.entes.map(e => e.id)); r.escenas.forEach(e => { if (e.narra !== 'nadie' && !G.has(e.narra)) e.narra = ''; });
-  r.hilos = L(x.hilos).filter(k => E.has(k.e)).map(k => ({ id: s(k.id) || id(), ...marca(k), nota: s(k.nota), fin: k.fin && E.has(k.fin.e) ? marca(k.fin) : null }));
+  r.hilos = L(x.hilos).filter(k => E.has(k.e)).map(k => ({ id: s(k.id) || id(), ...marca(k), nota: s(k.nota), pasos: L(k.pasos).filter(m => E.has(m.e)).map(m => ({ id: s(m.id) || id(), ...marca(m) })), fin: k.fin && E.has(k.fin.e) ? marca(k.fin) : null }));
   r.datos = L(x.datos).filter(d => E.has(d.e)).map(d => ({ id: s(d.id) || id(), ente: s(d.ente), ...marca(d) }));
   r.ignorados = L(x.ignorados).filter(i => typeof i === 'string'); r.hablas = L(x.hablas).filter(Number.isInteger); return r;
 }
@@ -94,8 +100,9 @@ const sigue = e => e.salidas.length ? e.salidas.map(k => esc_(k.a)).filter(Boole
 const llegan = e => h.escenas.filter(x => x !== e && sigue(x).includes(e));
 const alcanza = () => { const v = new Set([h.escenas[0]]); for (const e of v) for (const s of sigue(e)) v.add(s); return v; };
 const conSalidas = () => h.escenas.map(e => ({ titulo: e.titulo || (conRamas() ? nomEsc(e) : ''), texto: e.texto + (e.salidas.length ? '\n\n' + e.salidas.map(k => `${k.texto || 'Seguir'}: ${k.a ? `ir a «${nomEsc(esc_(k.a))}»` : 'sin decidir'}.`).join('\n') : '') }));
-const marcasDe = e => [...h.hilos, ...h.hilos.map(k => k.fin).filter(Boolean), ...h.datos].filter(m => m.e === e.id);
-function cambiaTexto(e, nuevo) { const a = e.texto; e.texto = nuevo; T.corre(marcasDe(e), a, nuevo); toca(); }
+const todas = k => [k, ...k.pasos, ...(k.fin ? [k.fin] : [])], marcasDe = e => [...h.hilos.flatMap(todas), ...h.datos].filter(m => m.e === e.id);
+const nomHilo = (k, n = 90) => k.nota.trim() ? corta(k.nota.trim(), n) : k.frase ? `«${corta(k.frase, n)}»` : 'Hilo sin nombre', hiloDe = i => h.hilos.find(k => k.id === i);
+function cambiaTexto(e, nuevo) { const a = e.texto; e.texto = nuevo; T.corre(marcasDe(e).filter(m => m.frase), a, nuevo); toca(); }
 function conVuelta(msj, f) { const antes = structuredClone(h), a = act; f(); toca(); pinta(); avisa(msj, 'Deshacer', () => { h = antes; act = a; toca(); pinta(); }); }
 
 // menciones, con memoria por escena
@@ -106,17 +113,17 @@ function menciones(e) {
   const k = memo.e[e.id]; if (k && k.t === e.texto) return k.r; const r = memo.busca(e.texto); memo.e[e.id] = { t: e.texto, r }; return r;
 }
 // quien cuenta está en la escena aunque nunca se nombre
-const cuenta1 = e => { const x = ente(T.firma(e.texto, menciones(e))); return x?.tipo === 'persona' ? x : null; };
+const cuenta1 = e => { const x = ente(T.firma(e.texto, menciones(e))); return tiene(x, 'persona') ? x : null; };
 const narra = e => e.narra === 'nadie' ? null : ente(e.narra) || cuenta1(e);
 const enEscena = e => [...new Set([narra(e)?.id, ...menciones(e).map(m => m.id)])].map(ente).filter(Boolean);
 const leEscribe = e => { const x = ente(T.destino(e.texto, menciones(e))); return x && x !== narra(e) ? x : null; };
 // dos fichas que eran la misma: lo de b pasa a a
 function junta(a, b) {
-  a.otros = [...new Set([...a.otros, b.nombre, ...b.otros])].filter(o => o !== a.nombre); a.nota = [a.nota, b.nota].filter(n => n.trim()).join('\n\n');
+  a.tags = [...new Set([...a.tags, ...b.tags])]; a.otros = [...new Set([...a.otros, b.nombre, ...b.otros])].filter(o => o !== a.nombre); a.nota = [a.nota, b.nota].filter(n => n.trim()).join('\n\n');
   h.datos.forEach(d => { if (d.ente === b.id) d.ente = a.id; }); h.escenas.forEach(e => { if (e.narra === b.id) e.narra = a.id; }); h.entes = h.entes.filter(e => e !== b); if (foco === b.id) foco = a.id; if (enMundo === b.id) enMundo = a.id;
 }
 function quien() {
-  const c = $('#quien'); if (!c || c === document.activeElement) return; const e = esc_(act), P = h.entes.filter(x => x.tipo === 'persona').sort((a, b) => a.nombre.localeCompare(b.nombre)), f = cuenta1(e); c.hidden = !P.length;
+  const c = $('#quien'); if (!c || c === document.activeElement) return; const e = esc_(act), P = h.entes.filter(x => tiene(x, 'persona')).sort((a, b) => a.nombre.localeCompare(b.nombre)), f = cuenta1(e); c.hidden = !P.length;
   c.innerHTML = `<option value="">${f ? 'Cuenta ' + esc(f.nombre) : '¿Quién cuenta?'}</option>${f ? '<option value="nadie">No cuenta nadie de la historia</option>' : ''}${P.filter(x => x !== f).map(x => `<option value="${x.id}">Cuenta ${esc(x.nombre)}</option>`).join('')}`; c.value = e.narra;
 }
 const sueltos = () => h.hilos.filter(k => !k.fin);
@@ -127,26 +134,26 @@ function nuevos() {
 }
 function esOtro(n, i) { const c = nuevos().find(x => x.nombre === n); ente(i).otros.push(n, ...(c?.otros || [])); toca(); espejo(); margen(); quien(); }
 const libre = () => { const u = Array(8).fill(0); h.entes.forEach(e => u[e.color]++); return u.indexOf(Math.min(...u)); };
-const suma = (nombre, tipo, otros = [], nota = '') => { const e = { id: id(), nombre, tipo, otros, nota, color: libre() }; h.entes.push(e); toca(); return e; };
+const suma = (nombre, tipo, otros = [], nota = '') => { const e = { id: id(), nombre, tags: etq(tipo) ? [tipo] : [], otros, nota, color: libre() }; h.entes.push(e); toca(); return e; };
 
 // ---------- preguntas ----------
 function preguntas() {
-  const L = [], e = esc_(act), k = h.escenas.indexOf(e), aca = enEscena(e), gente = aca.filter(x => x.tipo === 'persona'), donde = x => h.escenas.filter(s => menciones(s).some(m => m.id === x.id));
+  const L = [], e = esc_(act), k = h.escenas.indexOf(e), aca = enEscena(e), gente = aca.filter(x => tiene(x, 'persona')), donde = x => h.escenas.filter(s => menciones(s).some(m => m.id === x.id));
   const yo = narra(e);
   const pon = (t, ir) => L.push({ t, ir });
-  sueltos().forEach(s => { const d = k - h.escenas.indexOf(esc_(s.e)); if (d > 0) pon(`Dejaste sin resolver «${corta(s.frase, 90)}». ¿Alguien en esta escena sabe algo de eso y se lo calla?`, s); });
+  sueltos().forEach(s => { const d = k - h.escenas.indexOf(esc_(s.e)); if (d > 0) pon(`Sigue abierto: ${nomHilo(s)}. ¿Alguien en esta escena sabe algo de eso y se lo calla?`, s.frase ? s : null); });
   if (gente.length > 1) { pon(`¿Qué sabe ${gente[0].nombre} que ${gente[1].nombre} todavía no?`); pon(`Si ${gente[1].nombre} se fuera ahora mismo, ¿qué le quedaría sin decir a ${gente[0].nombre}?`); }
   if (yo) { pon(`Cuenta ${yo.nombre}. ¿Qué está dejando afuera a propósito?`); const o = gente.find(g => g !== yo); if (o) pon(`¿Cómo contaría ${o.nombre} esto mismo que cuenta ${yo.nombre}?`); }
   const para = leEscribe(e); if (para) { pon(`Esto es para ${para.nombre}. ¿Qué no se anima a decirle?`); pon(`Si ${para.nombre} contestara, ¿qué parte no creería?`); }
   gente.forEach(g => { pon(`¿Qué quiere ${g.nombre} en este momento? ¿Y qué perdería con tal de conseguirlo?`); if (!g.nota) pon(`De ${g.nombre} no anotaste nada todavía. ¿Qué no le contaría a nadie?`); });
-  const P = h.entes.filter(x => x.tipo === 'persona');
+  const P = h.entes.filter(x => tiene(x, 'persona'));
   P.forEach((a, i) => P.slice(i + 1).forEach(b => { const da = donde(a), db = donde(b); if (da.length && db.length && !da.some(s => db.includes(s))) pon(`${a.nombre} y ${b.nombre} nunca estuvieron en la misma escena. ¿Qué pasaría si se cruzaran?`); }));
   h.entes.forEach(x => {
     const d = donde(x), u = d.length && h.escenas.indexOf(d[d.length - 1]), art = x.nombre;
     if (d.length && k - u >= 2) pon(`${art} no aparece desde «${nomEsc(d[d.length - 1])}». ¿Qué estuvo pasando ahí mientras tanto?`, { e: d[d.length - 1].id, ...menciones(d[d.length - 1]).filter(m => m.id === x.id).pop() });
     if (d.length === 1 && h.escenas.length > 3) pon(`${art} aparece una sola vez. ¿Hace falta que vuelva?`, { e: d[0].id, ...menciones(d[0]).find(m => m.id === x.id) });
-    if (x.tipo === 'lugar' && d.length && !d.some(s => /\b(ol[íoe]|olor|huele|perfume|apesta)/i.test(s.texto))) pon(`Todavía no dijiste a qué huele ${art}.`);
-    if (x.tipo === 'lugar' && d.length) pon(`¿Qué se escucha en ${art} cuando nadie habla?`);
+    if (tiene(x, 'lugar') && d.length && !d.some(s => /\b(ol[íoe]|olor|huele|perfume|apesta)/i.test(s.texto))) pon(`Todavía no dijiste a qué huele ${art}.`);
+    if (tiene(x, 'lugar') && d.length) pon(`¿Qué se escucha en ${art} cuando nadie habla?`);
   });
   e.salidas.forEach(s => { if (s.texto) { pon(`¿Qué se pierde quien elige «${corta(s.texto, 80)}»?`); if (!s.a) pon(`«${corta(s.texto, 80)}» todavía no lleva a ningún lado. ¿Y si lleva a un lugar que ya conocen, pero cambiado?`); } });
   if (e.salidas.length > 1) pon('¿Qué pasa en esta escena si no eligen nada?');
@@ -180,7 +187,7 @@ addEventListener('popstate', async e => {
   if (s.k === 'inicio') return h ? A.inicio() : pinta();
   const hid = s.k.split(' ')[0]; if (h?.id !== hid) { const x = await tx('historias', 'readonly', t => t.get(hid)).catch(() => null); if (!x) return A.inicio(); const n = s.n; await abre(x, true); if (history.state?.n !== n) return; }
   if (s.k === clave()) { const t = $('.taller'); if (t?.matches('.ver-riel,.ver-margen')) return t.classList.remove('ver-riel', 'ver-margen'); }
-  vista = VISTAS[s.v] ? s.v : 'escribir'; if (esc_(s.act)) act = s.act; enMundo = s.m === 'nombres' || s.m === 'nuevos' || ente(s.m) ? s.m : null;
+  vista = VISTAS[s.v] ? s.v : 'escribir'; if (esc_(s.act)) act = s.act; enMundo = ['nombres', 'nuevos', 'etiquetas'].includes(s.m) || ente(s.m) ? s.m : null;
   try { history.replaceState({ ...s, k: clave() }, ''); } catch {}
   vivo = null; pinta(); scrollTo(0, alturas.get(s.n) ?? (vista === 'escribir' ? lugar[act] || 0 : 0));
 });
@@ -190,7 +197,7 @@ const recuerda = () => { try { localStorage.setItem('hilvanEn ' + h.id, act + '|
 function alCursor() { const c = $('#texto'), p = cursor[act]; if (!c || !p) return; c.setSelectionRange(p, p); const r = rango(Math.max(0, p - 1), p).getBoundingClientRect(); scrollTo(0, Math.max(0, scrollY + r.top - innerHeight * .45)); }
 
 // ---------- pintar ----------
-const VISTAS = { escribir: 'Escribir', tela: 'Tela', mundo: 'Mundo', repasar: 'Repasar', leer: 'Leer' };
+const VISTAS = { escribir: 'Escribir', tela: 'Telar', mundo: 'Mundo', repasar: 'Repasar', leer: 'Leer' };
 function pinta() {
   anota();
   $('#flota').hidden = true; if (!h) { registra(); return entrada(); }
@@ -244,7 +251,7 @@ function espejo() {
   const c = $('#espejo'); if (!c) return; const e = esc_(act), t = e.texto, R = [];
   for (const m of menciones(e)) { const x = ente(m.id); if (x) R.push([m.i, m.f, 'n', x.color]); }
   for (const u of T.huecos(t)) R.push([u.i, u.f, 'hu']);
-  for (const k of h.hilos) { if (k.e === e.id && !k.rota) R.push([k.i, k.f, k.fin ? 'at' : 'hi']); if (k.fin?.e === e.id && !k.fin.rota) R.push([k.fin.i, k.fin.f, 'at']); }
+  for (const k of h.hilos) for (const m of todas(k)) if (m.e === e.id && m.frase && !m.rota) R.push([m.i, m.f, k.fin ? 'at' : 'hi']);
   if (destello?.e === e.id) R.push([destello.i, destello.f, 'fl']);
   const B = [...new Set([0, t.length, ...R.flatMap(r => [r[0], r[1]])])].sort((a, b) => a - b); let o = '';
   R.sort((a, b) => a[0] - b[0]); let vivos = [], q = 0;
@@ -278,19 +285,19 @@ function margen() {
   + (aca.length ? `<section><h2>En esta escena</h2><ul class="gente">${aca.filter(x => x.id !== foco).map(x => { const d = h.datos.filter(d => d.ente === x.id).pop(); return `<li style="--c:var(--h${x.color})"><button data-a="ficha" data-id="${x.id}"><span class="nombre">${esc(x.nombre)}</span>${x.nota || d ? `<p class="suave chico">${esc(x.nota || d.frase)}</p>` : ''}</button></li>`; }).join('')}</ul></section>` : '')
   + R.map(r => { const n = ente(r.ente); return `<section class="pregunta"><p>${r.que === 'ojos' ? 'Los ojos' : r.que === 'barba' ? 'La barba' : 'El pelo'} de ${esc(n.nombre)}: ${esc(r.a.dicho)} en «${esc(nomEsc(esc_(r.a.e)))}», ${esc(r.b.dicho)} en «${esc(nomEsc(esc_(r.b.e)))}». ¿Es a propósito?</p><div class="fila">${irA(r.a, 'Ver una')}${irA(r.b, 'Ver la otra')}<button class="nada" data-a="aproposito" data-k="${esc(claveR(r))}">Sí, dejalo</button></div></section>`; }).filter((_, i) => !h.ignorados.includes(claveR(R[i]))).join('')
   + (N.length ? `<section><h2>Nombres nuevos${N.length > 3 && principales().length ? botonTodos(N, 'class="link chico"') : ''}</h2><ul class="nuevos">${NA.slice(0, 8).map(filaNuevo).join('')}</ul>${N.length > Math.min(8, NA.length) ? `<p class="suave chico">${NA.length ? 'Y otros' : 'Hay'} ${num(N.length - Math.min(8, NA.length))} en toda la historia. <button class="link" data-a="verMundo" data-id="nuevos">Ver todos</button></p>` : ''}</section>` : '')
-  + (H.length ? `<section><h2>Hilos sueltos</h2><ul class="hilos">${H.map(x => { const s = esc_(x.e), d = k - h.escenas.indexOf(s); return `<li>${x.rota ? `<span class="cita">«${esc(corta(x.frase, 120))}»</span>` : `<button class="cita" data-a="ir" data-e="${x.e}" data-i="${x.i}" data-f="${x.f}">«${esc(corta(x.frase, 120))}»</button>`}<input type="text" data-hilo="${x.id}" aria-label="Qué falta contar" placeholder="¿Qué falta contar?" value="${esc(x.nota)}"><span class="suave chico">${x.rota ? 'Borraste la frase.' : d > 0 ? `Hace ${plural(d, 'escena', 'escenas')}.` : d < 0 ? 'Más adelante.' : 'En esta escena.'}</span> <button class="link chico" data-a="sueltaHilo" data-id="${x.id}">Ya no importa</button></li>`; }).join('')}</ul></section>` : '')
+  + (H.length ? `<section><h2>Hilos abiertos</h2><ul class="hilos">${H.map(x => { const d = k - Math.max(...todas(x).map(m => h.escenas.indexOf(esc_(m.e)))); return `<li class="unHilo"><button class="cita" data-a="verHilo" data-id="${x.id}">${esc(nomHilo(x, 120))}</button><button class="nada icono" data-a="menuHilo" data-id="${x.id}" data-e="${act}" aria-label="Opciones del hilo">${ico('mas')}</button><span class="suave chico">${d > 0 ? `Sin novedad hace ${plural(d, 'escena', 'escenas')}.` : d < 0 ? 'Sigue más adelante.' : 'Aparece en esta escena.'}</span></li>`; }).join('')}</ul></section>` : '')
   + (U.length ? `<section><h2>Huecos para llenar</h2><ul class="hilos">${U.map(u => `<li><button class="cita" data-a="ir" data-e="${e.id}" data-i="${u.i}" data-f="${u.f}">${esc(corta(u.s, 140))}</button></li>`).join('')}</ul></section>` : '')
   + `<section id="preg"><button data-a="trabado">Me trabé</button></section>`;
   c.scrollTop = sc; if (pregN) pregunta();
 }
 // un nombre nuevo: lo más probable a un clic, lo demás en el menú
-const filaNuevo = n => `<li data-n="${esc(n.nombre)}"><button class="verN" data-a="verNuevo" title="Ver dónde aparece"><b>${esc(n.nombre)}</b>${n.n > 1 ? ` <span class="suave chico">${num(n.n)}</span>` : ''}</button><button class="cree" data-a="${n.de ? 'esEl' : 'suma'}" data-id="${n.de || ''}" data-t="${n.tipo}">${n.de ? 'Es ' + esc(ente(n.de).nombre) : TIPOS[n.tipo]?.[0] || 'Persona'}</button><button class="nada icono" data-a="menuNuevo" aria-label="Otra cosa: ${esc(n.nombre)}">${ico('mas')}</button>${n.otros.length ? `<p class="suave chico">También ${esc(n.otros.join(', '))}</p>` : ''}</li>`;
+const filaNuevo = n => `<li data-n="${esc(n.nombre)}"><button class="verN" data-a="verNuevo" title="Ver dónde aparece"><b>${esc(n.nombre)}</b>${n.n > 1 ? ` <span class="suave chico">${num(n.n)}</span>` : ''}</button><button class="cree" data-a="${n.de ? 'esEl' : 'suma'}" data-id="${n.de || ''}" data-t="${n.tipo}">${n.de ? 'Es ' + esc(ente(n.de).nombre) : esc((etq(n.tipo) || etq('persona')).nombre)}</button><button class="nada icono" data-a="menuNuevo" aria-label="Otra cosa: ${esc(n.nombre)}">${ico('mas')}</button>${n.otros.length ? `<p class="suave chico">También ${esc(n.otros.join(', '))}</p>` : ''}</li>`;
 const claveR = r => `rasgo ${r.ente} ${r.que} ${r.a.color} ${r.b.color}`;
 const irA = (m, t) => `<button data-a="ir" data-e="${m.e}" data-i="${m.i}" data-f="${m.f}">${t}</button>`;
 function pregunta() { const L = preguntas(), p = L[(pregN - 1) % L.length], c = $('#preg'); if (c) c.innerHTML = `<div class="pregunta"><p>${esc(p.t)}</p><div class="fila"><button data-a="trabado">Otra pregunta</button>${p.ir ? irA(p.ir, 'Ir ahí') : ''}<button class="nada" data-a="destrabado">Listo</button></div></div>`; }
 
 // el mismo asunto, según quién lo cuente
-let segun = '', entera = false;
+let segun = '', entera = true, verH = '', quienH = '';
 const segunQuien = (voces, D) => `<div class="tipos segun" role="group" aria-label="Según quién">${[{ id: '', nombre: 'Todos' }, ...voces].map(v => `<button data-a="segun" data-id="${v.id}" aria-pressed="${(voces.some(x => x.id === segun) ? segun : '') === v.id}">${v.id ? 'Según ' + esc(v.nombre) : 'Todos'} ${num(v.id ? D.filter(d => narra(esc_(d.e)) === v).length : D.length)}</button>`).join('')}</div>`;
 
 // ficha de una persona, un lugar o una cosa
@@ -304,7 +311,7 @@ function ficha(x, tope) {
   const li = (d, fija) => `<li>${d.rota ? `<span class="cita">${esc(d.frase)}</span>` : `<button class="cita" data-a="ir" data-e="${d.e}" data-i="${d.i}" data-f="${d.f}">${esc(corta(fija ? d.frase : d.s, 260))}</button>`}<button class="link chico" data-a="${fija ? 'desfija' : 'fija'}" data-id="${fija ? d.id : x.id}" data-e="${d.e}" data-i="${d.i}" data-f="${d.f}">${fija ? 'Soltar' : 'Fijar'}</button><span class="suave chico de">${esc(nomEsc(esc_(d.e)))}${d.rota ? '. La frase cambió en el texto.' : ''}</span></li>`;
   const voces = tope ? [] : [...new Set(D.map(d => narra(esc_(d.e))).filter(Boolean))], voz = voces.length > 1 && voces.find(v => v.id === segun), V = tope ? D.slice(-tope) : voz ? D.filter(d => narra(esc_(d.e)) === voz) : D;
   return `<input type="text" class="nom" data-ente="${x.id}" data-c="nombre" aria-label="Nombre" value="${esc(x.nombre)}">
-  <div class="tipos" role="group" aria-label="Qué es">${Object.entries(TIPOS).map(([k, v]) => `<button data-a="tipo" data-id="${x.id}" data-t="${k}" aria-pressed="${x.tipo === k}">${v[0]}</button>`).join('')}</div>
+  <div class="tipos" role="group" aria-label="Etiquetas">${h.etiquetas.filter((t, k) => k < 10 || tiene(x, t.id)).map(t => `<button data-a="tag" data-id="${x.id}" data-t="${t.id}" aria-pressed="${tiene(x, t.id)}">${esc(t.nombre)}</button>`).join('')}<button class="mas" data-a="otraTag" data-id="${x.id}">Otra…</button></div>
   <div><label for="nota-${x.id}">Lo que sabés y no está en el texto</label><textarea id="nota-${x.id}" data-ente="${x.id}" data-c="nota" lang="es">${esc(x.nota)}</textarea>${enNota.length ? chips(enNota) : ''}</div>
   <div><label for="otros-${x.id}">También le dicen</label><input type="text" id="otros-${x.id}" data-ente="${x.id}" data-c="otros" placeholder="Apodos, separados por coma" value="${esc(x.otros.join(', '))}"></div>
   ${F.length ? `<div><h2>Fijado</h2><ul class="dichos">${F.map(d => li(d, true)).join('')}</ul></div>` : ''}
@@ -313,7 +320,7 @@ function ficha(x, tope) {
 }
 
 // mundo
-const ESPECIAL = ['nombres', 'nuevos'];
+const ESPECIAL = ['nombres', 'nuevos', 'etiquetas'], plegados = new Set();
 function mundo() {
   if ($('.mundo')) anota();
   const rs = $('.mundo .riel')?.scrollTop || 0, enF = document.activeElement?.id === 'nEnte';
@@ -323,17 +330,25 @@ function mundo() {
 }
 function lista() {
   const c = $('#lista'); if (!c) return; const q = T.llana(filtro.trim()), N = nuevos(), cu = {}; for (const e of h.escenas) for (const m of menciones(e)) cu[m.id] = (cu[m.id] || 0) + 1;
-  const va = h.entes.filter(e => !q || [e.nombre, ...e.otros].some(o => T.llana(o).includes(q))), igual = q && va.some(e => [e.nombre, ...e.otros].some(o => T.llana(o) === q));
+  const va = h.entes.filter(e => !q || [e.nombre, ...e.otros, ...e.tags.map(t => etq(t).nombre)].some(o => T.llana(o).includes(q))), igual = q && va.some(e => [e.nombre, ...e.otros].some(o => T.llana(o) === q));
   c.innerHTML = (q && !igual ? `<button class="sumaEste" data-a="sumaEste">Sumar «${esc(filtro.trim())}»</button>` : '')
-  + (q ? '' : `<ul class="extras">${N.length ? `<li><button data-a="verMundo" data-id="nuevos" ${enMundo === 'nuevos' ? 'aria-current="true"' : ''}>Nombres nuevos<small>${num(N.length)}</small></button></li>` : ''}<li><button data-a="nombres" ${enMundo === 'nombres' ? 'aria-current="true"' : ''}>Inventar nombres</button></li></ul>`)
-  + Object.entries(TIPOS).map(([k, v]) => { const L = va.filter(e => e.tipo === k).sort((a, b) => (cu[b.id] || 0) - (cu[a.id] || 0) || a.nombre.localeCompare(b.nombre)); return L.length ? `<h2>${v[1]}</h2><ul>${L.map(e => `<li style="--c:var(--h${e.color})"><button data-a="verMundo" data-id="${e.id}" ${e.id === enMundo ? 'aria-current="true"' : ''}><span class="nombre">${esc(e.nombre)}</span><small title="Veces que lo nombraste">${num(cu[e.id] || 0)}</small></button></li>`).join('')}</ul>` : ''; }).join('');
+  + (q ? '' : `<ul class="extras">${N.length ? `<li><button data-a="verMundo" data-id="nuevos" ${enMundo === 'nuevos' ? 'aria-current="true"' : ''}>Nombres nuevos<small>${num(N.length)}</small></button></li>` : ''}<li><button data-a="nombres" ${enMundo === 'nombres' ? 'aria-current="true"' : ''}>Inventar nombres</button></li><li><button data-a="verMundo" data-id="etiquetas" ${enMundo === 'etiquetas' ? 'aria-current="true"' : ''}>Etiquetas<small>${h.etiquetas.length}</small></button></li></ul>`)
+  + [...h.etiquetas, { id: '', nombre: 'Sin etiqueta' }].map(t => { const L = va.filter(e => t.id ? tiene(e, t.id) : !e.tags.length).sort((a, b) => (cu[b.id] || 0) - (cu[a.id] || 0) || a.nombre.localeCompare(b.nombre)), ab = q || !plegados.has(t.id); return L.length ? `<h2><button class="pliega" data-a="pliega" data-t="${t.id}" aria-expanded="${!!ab}">${esc(t.id ? varios(t.nombre) : t.nombre)}<small>${L.length}</small></button></h2>${ab ? `<ul>${L.map(e => `<li style="--c:var(--h${e.color})"><button data-a="verMundo" data-id="${e.id}" ${e.id === enMundo ? 'aria-current="true"' : ''}><span class="nombre">${esc(e.nombre)}</span><small title="Veces que lo nombraste">${num(cu[e.id] || 0)}</small></button></li>`).join('')}</ul>` : ''}` : ''; }).join('');
 }
 function derecha() {
   const x = enMundo && !ESPECIAL.includes(enMundo) ? ente(enMundo) : null, c = $('#der');
-  if (enMundo === 'nombres') return inventar(c); if (enMundo === 'nuevos') return revisar(c);
+  if (enMundo === 'nombres') return inventar(c); if (enMundo === 'nuevos') return revisar(c); if (enMundo === 'etiquetas') return etiquetas(c);
   c.innerHTML = x ? `<div class="ficha" style="--c:var(--h${x.color});gap:24px">${ficha(x)}<div><button data-a="borraEnte" data-id="${x.id}">Sacar del mundo</button></div></div>`
     : `<h1 class="gran">${h.entes.length ? 'Elegí a alguien' : 'Tu mundo empieza vacío'}</h1><p class="suave" style="max-width:56ch">${h.entes.length ? 'Cada ficha junta sola todo lo que ya contaste en el texto. Lo que anotes acá también cuenta: si en una nota nombrás otro lugar, queda unido.' : 'Podés escribir y dejar que se llene solo, o empezar por acá: escribí un nombre en la lista y sumalo.'}</p>`;
 }
+function etiquetas(c) {
+  c.innerHTML = `<h1 class="gran">Etiquetas</h1><p class="suave" style="max-width:58ch;margin-bottom:22px">Con esto se ordena tu mundo. Cambiales el nombre, sumá las que te falten y sacá las que no uses. Un mismo nombre puede llevar varias: una espada puede ser objeto y leyenda.</p>
+  <form id="nuevaEtq" class="fila"><input type="text" id="nEtq" autocomplete="off" aria-label="Etiqueta nueva" placeholder="Etiqueta nueva: Profecía, Idioma, Ley"><button>Sumar</button></form>
+  <ul class="etqs">${h.etiquetas.map((t, k) => { const n = h.entes.filter(e => tiene(e, t.id)).length; return `<li><input type="text" data-etq="${t.id}" aria-label="Nombre de la etiqueta" value="${esc(t.nombre)}"><span class="suave chico">${n ? plural(n, 'nombre', 'nombres') : 'Sin usar'}</span><button class="nada icono" data-a="menuEtq" data-t="${t.id}" aria-label="Opciones de ${esc(t.nombre)}">${ico('mas')}</button></li>`; }).join('')}</ul>`;
+}
+// sumar una etiqueta, o devolver la que ya existía con ese nombre
+const creaTag = n => { n = n.trim(); const ya = h.etiquetas.find(t => T.llana(t.nombre) === T.llana(n)); if (ya) return ya.id; const t = { id: id(), nombre: n[0].toUpperCase() + n.slice(1) }; h.etiquetas.push(t); toca(); return t.id; };
+const eligeTag = (titulo, f) => paleta({ titulo, pide: 'Buscar o crear una etiqueta', lista: (q, mejor) => { const n = q.trim(), L = mejor(h.etiquetas.map(t => ({ v: [t.nombre], t: t.nombre, f: () => f(t.id) })), 60); if (n && !h.etiquetas.some(t => T.llana(t.nombre) === T.llana(n))) L.push({ t: `Crear «${n}»`, f: () => f(creaTag(n)) }); return L; } });
 const primera = n => { for (const e of h.escenas) for (const o of [n.nombre, ...n.otros]) { const i = e.texto.indexOf(o); if (i >= 0) return { e: e.id, i, f: i + o.length, s: T.frase(e.texto, i).s }; } return null; };
 function revisar(c) {
   const N = nuevos(), P = principales();
@@ -352,34 +367,41 @@ function inventar(c) {
 // tela
 function tela() {
   if (orden === 'ramas' && !conRamas()) orden = 'lectura'; if (orden === 'ramas') return ramas();
-  const O = orden === 'crono' ? h.crono.map(esc_) : h.escenas, chico = innerWidth <= 940, X0 = chico ? 112 : 176, Y0 = 78, FI = 44, W = {}, P = {}; let x = X0;
-  for (const e of O) W[e.id] = 118 + Math.min(150, T.palabras(e.texto) / 5);
-  const cabe = (Math.min(document.documentElement.clientWidth, 1900) - X0 - 26) / O.reduce((a, e) => a + W[e.id], 0), achica = entera && cabe < 1, estira = achica ? Math.max(cabe, 22 * O.length / O.reduce((a, e) => a + W[e.id], 0)) : Math.max(1, cabe); // si sobra pantalla, la tela la ocupa
-  for (const e of O) { P[e.id] = x; x += W[e.id] *= estira; }
-  const fin = x, filas = [], yo = new Map(O.map(e => [e, narra(e)])); const px = (e, i) => P[e.id] + (achica ? 5 : 12) + (W[e.id] - (achica ? 10 : 24)) * (e.texto.length ? Math.min(1, i / e.texto.length) : 0);
-  for (const n of h.entes) { const p = []; for (const e of O) for (const m of menciones(e)) if (m.id === n.id) { const q = px(e, m.i); if (!p.length || q - p[p.length - 1].x > (achica ? 9 : 18)) p.push({ x: q, e: e.id, i: m.i, f: m.f, s: T.frase(e.texto, m.i).s }); } const v = O.filter(e => yo.get(e) === n).map(e => [P[e.id] + (achica ? 2 : 10), P[e.id] + W[e.id] - (achica ? 2 : 10)]); if (p.length || v.length) filas.push({ n, p, v, a: Math.min(...p.slice(0, 1).map(q => q.x), ...v.map(q => q[0])), b: Math.max(...p.slice(-1).map(q => q.x), ...v.map(q => q[1])) }); }
-  filas.sort((a, b) => a.a - b.a);
-  const Y1 = Y0 + Math.max(2, filas.length) * FI + 22, carr = [], cuelgan = []; let s = '', ro = '', co = '', cu = '';
-  O.forEach((e, k) => { co += `<button class="col" draggable="true" data-d="${e.id}" data-a="escena" data-id="${e.id}" style="left:${P[e.id]}px;width:${W[e.id]}px;height:${Y0 - 6}px" title="${esc(nomEsc(e))}"><span>${achica ? h.escenas.indexOf(e) + 1 : esc(nomEsc(e))}</span>${e.cuando && !achica ? `<small>${esc(e.cuando)}</small>` : ''}</button>`; if (k) s += `<line x1="${P[e.id]}" x2="${P[e.id]}" y1="${Y0 - 30}" y2="${Y1}" stroke="var(--linea)"/>`; });
-  filas.forEach(({ n, p, v, a, b }, k) => { const y = Y0 + 18 + k * FI + 6, c = `var(--h${n.color})`;
-    ro += `<button class="nombre" data-a="verMundo" data-id="${n.id}" data-fila="${n.id}" style="--c:${c};top:${y - 15}px">${esc(n.nombre)}</button>`;
-    s += `<g class="fila-h" data-fila="${n.id}" stroke="${c}"><line x1="${a}" x2="${b}" y1="${y}" y2="${y}" stroke-width="1.5" opacity=".35"/>${v.map(q => `<line x1="${q[0]}" x2="${q[1]}" y1="${y}" y2="${y}" stroke-width="22" opacity=".16"><title>Cuenta ${esc(n.nombre)}</title></line>`).join('')}${p.map(q => `<line class="punt" data-a="ir" data-e="${q.e}" data-i="${q.i}" data-f="${q.f}" x1="${(q.x - (achica ? 2.5 : 5.5)).toFixed(1)}" x2="${(q.x + (achica ? 2.5 : 5.5)).toFixed(1)}" y1="${y + 1.5}" y2="${y - 1.5}"><title>${esc(corta(q.s, 200))}</title></line>`).join('')}</g>`; });
-  // hilos: los atados hacen un puente, los sueltos cuelgan
-  const lugar = (a, b, k) => { while (carr[k]?.some(r => a < r[1] && b > r[0])) k++; (carr[k] ||= []).push([a, b]); return k; };
-  const J = h.hilos.map(k => { const a = px(esc_(k.e), k.i); return { k, a, b: k.fin ? px(esc_(k.fin.e), k.fin.i) : a }; }).sort((p, q) => !p.k.fin - !q.k.fin || q.a - p.a); // de derecha a izquierda, así ningún hilo cruza el rótulo de otro
-  let hondo = 0, base = 0;
-  for (const { k, a, b } of J) {
-    const m0 = Math.min(a, b), m1 = Math.max(a, b), med = (a + b) / 2, l = k.fin ? lugar(Math.min(m0, med - 100), Math.max(m1, med + 100), 0) : lugar(a - 8, a + 206, base), y = Y1 + 44 + l * 76; if (k.fin) base = Math.max(base, J.some(j => !j.k.fin && j.a > m0 - 200 && j.a < m1 + 8) ? l + 1 : 0); hondo = Math.max(hondo, y);
-    if (k.fin) { s += `<path d="M${a} ${Y1}C${a} ${y + 6} ${b} ${y + 6} ${b} ${Y1}" fill="none" stroke="var(--hilo)" stroke-width="2.5" stroke-dasharray="9 6" stroke-linecap="round" opacity=".6"/><circle cx="${b}" cy="${Y1}" r="5" fill="var(--hilo)"/>`; }
-    else s += `<path d="M${a} ${Y1}c2 ${(y - Y1) * .4} -9 ${(y - Y1) * .6} -2 ${y - Y1}s7 26 0 44" fill="none" stroke="var(--hilo)" stroke-width="2.5" stroke-linecap="round"/><path d="M${a - 2} ${y + 43}l-5 11M${a - 2} ${y + 43}l1 12M${a - 2} ${y + 43}l6 9" stroke="var(--hilo)" stroke-width="1.4" stroke-linecap="round"/>`;
-    const d = k.fin || k; cu += `<button class="cuelga" data-a="ir" data-e="${d.e}" data-i="${d.i}" data-f="${d.f}" style="left:${k.fin ? med : a + 8}px;top:${k.fin ? y - 2 : y - 6}px${k.fin ? ';transform:translateX(-50%)' : ''}"><span>${esc(k.frase)}</span><small>${k.fin ? 'Atado' : esc(k.nota || 'Suelto')}</small></button>`;
-  }
-  const alto = (J.length ? hondo + 84 : Y1 + 20), sin = h.entes.length - filas.length;
-  $('#v').innerHTML = `<section class="telar"><div class="cab"><div><h1 class="gran">La tela de tu historia</h1><p class="suave">Cada puntada, una vez que nombraste a alguien. ${[...yo.values()].some(Boolean) ? 'La franja marca quién cuenta. ' : ''}${h.hilos.length ? 'Lo rojo que cuelga quedó sin resolver. ' : ''}${chico ? '' : 'Arrastrá una escena para cambiarla de lugar.'}</p></div>
-  <div class="fila">${cabe < 1 ? `<button data-a="entera" aria-pressed="${entera}">${entera ? 'Ver de cerca' : 'Ver entera'}</button>` : ''}${ordenes()}</div></div>
-  <div class="marco" tabindex="0" aria-label="Tela, se desplaza de costado"><div class="pano" style="width:${Math.max(fin + 20, ...J.map(j => j.k.fin ? 0 : j.b + 200))}px;height:${alto}px"><div class="rotulos"><i style="width:${X0 - 12}px;height:${alto}px"></i>${ro}</div><svg width="100%" height="100%"><defs><pattern id="trama" width="6" height="6" patternUnits="userSpaceOnUse"><path d="M0 1h3M3 4h3M1 3v3M4 0v3" stroke="var(--tinta)" stroke-opacity=".09"/></pattern></defs><rect x="${X0}" y="${Y0}" width="${fin - X0}" height="${Y1 - Y0}" fill="var(--hoja)"/><rect x="${X0}" y="${Y0}" width="${fin - X0}" height="${Y1 - Y0}" fill="url(#trama)"/>${s}</svg><div class="cabezas ${achica ? 'num' : ''}" style="height:${Y0 - 6}px"><i style="width:${X0}px"></i>${co}</div>${cu}</div></div>
-  <div class="cab pieT"><p class="suave">${!filas.length ? 'La tela está lisa. Escribí y sumá los nombres que aparezcan en el margen: cada uno trae su hilo.' : sin ? `${sin === 1 ? 'Hay un nombre' : `Hay ${sin} nombres`} en tu mundo que todavía no ${sin === 1 ? 'aparece' : 'aparecen'} en el texto.` : ''}</p></div></section>`; $('.marco').scrollTo(...tl);
+  const O = orden === 'crono' ? h.crono.map(esc_) : h.escenas, pos = new Map(O.map((e, k) => [e.id, k])), chico = !ancha.matches, X0 = chico ? 136 : 290, FI = 58, SE = 24;
+  const busca = T.buscador(h.entes), gente = new Map(h.hilos.map(k => [k, [...new Set(busca([k.nota, ...todas(k).map(m => m.frase)].join('\n')).map(m => m.id))]])), G = [...new Set([...gente.values()].flat())].map(ente).sort((a, b) => a.nombre.localeCompare(b.nombre)); if (!G.some(x => x.id === quienH)) quienH = '';
+  const abiertos = sueltos().length, L = h.hilos.filter(k => (!verH || (verH === 'si') === !k.fin) && (!quienH || gente.get(k).includes(quienH))).sort((a, b) => pos.get(a.e) - pos.get(b.e) || a.i - b.i);
+  const libreW = Math.min(document.documentElement.clientWidth, 1900) - X0 - SE - 12, cabe = libreW / O.length, W = entera ? Math.max(28, cabe) : Math.max(150, cabe), nums = W < 96, Y0 = nums ? 42 : 78;
+  const px = m => { const e = esc_(m.e), p = Math.min(18, W / 4); return X0 + pos.get(m.e) * W + p + (W - 2 * p) * (m.frase && e.texto.length ? Math.min(1, m.i / e.texto.length) : .5); };
+  const conTexto = O.map((e, k) => T.palabras(e.texto) ? k : 0), ult = Math.max(0, ...conTexto), fin = X0 + O.length * W, Y1 = Y0 + L.length * FI + 10; let s = '', ro = '', co = '';
+  O.forEach((e, k) => { const x = X0 + k * W; co += `<button class="col" draggable="true" data-d="${e.id}" data-a="escena" data-id="${e.id}" style="left:${x}px;width:${W}px;height:${Y0 - 6}px" title="${esc(nomEsc(e))}"><span>${nums ? h.escenas.indexOf(e) + 1 : esc(nomEsc(e))}</span>${e.cuando && !nums ? `<small>${esc(e.cuando)}</small>` : ''}</button>`; if (k) s += `<line x1="${x}" x2="${x}" y1="${Y0}" y2="${Y1}" stroke="var(--linea)" opacity=".6"/>`; });
+  L.forEach((k, n) => {
+    const y = Y0 + n * FI + FI / 2 + 5, c = k.fin ? 'var(--suave)' : 'var(--hilo)', M = todas(k).map(m => ({ m, x: px(m) })), a = Math.min(...M.map(q => q.x)), b = Math.max(...M.map(q => q.x)), hace = ult - Math.max(...M.map(q => pos.get(q.m.e))), punta = Math.max(b + 14, X0 + (ult + 1) * W - 6);
+    ro += `<button class="rot" data-a="verHilo" data-id="${k.id}" data-fila="${k.id}" style="top:${y - FI / 2 + 2}px;height:${FI - 4}px"><span>${esc(nomHilo(k, 80))}</span><small>${k.fin ? 'Cerrado' : hace > 0 ? `${chico ? 'Hace' : 'Sin novedad hace'} ${plural(hace, 'escena', 'escenas')}` : 'Al día'}</small></button>`;
+    s += `<g class="fila-h" data-fila="${k.id}">${O.map((e, i) => `<rect class="celda" data-a="menuHilo" data-id="${k.id}" data-e="${e.id}" x="${X0 + i * W}" y="${y - FI / 2 + 3}" width="${W}" height="${FI - 6}"/>`).join('')}<g class="hebra" stroke="${c}" stroke-linecap="round" fill="none"><line x1="${a}" x2="${b}" y1="${y}" y2="${y}" stroke-width="3"/>${k.fin ? '' : `<line x1="${b}" x2="${punta}" y1="${y}" y2="${y}" stroke-width="2.5" stroke-dasharray="2 9" opacity=".75"/><path d="M${punta - 2} ${y}c5 -9 10 -7 8 -1s-5 9 2 10" stroke-width="2.5"/>`}</g>
+    ${M.map(({ m, x }) => { const q = m === k ? 'Se abre' : m === k.fin ? 'Se cierra' : 'Avanza', d = `data-a="${m.frase && !m.rota ? 'ir' : 'escena'}" data-id="${m.e}" data-e="${m.e}" data-i="${m.i}" data-f="${m.f}"`; return `<g class="nudo" ${d}><title>${q} en ${esc(nomEsc(esc_(m.e)))}${m.frase ? `: ${esc(corta(m.frase, 200))}` : ''}</title><circle cx="${x}" cy="${y}" r="15" fill="transparent"/>${m === k ? `<circle cx="${x}" cy="${y}" r="7" fill="var(--hoja)" stroke="${c}" stroke-width="3"/>` : m === k.fin ? `<circle cx="${x}" cy="${y}" r="8" fill="${c}"/><path d="M${x - 3.5} ${y}l2.5 3 5 -6" stroke="var(--hoja)" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>` : `<line x1="${x - 5}" x2="${x + 5}" y1="${y + 6}" y2="${y - 6}" stroke="${c}" stroke-width="5" stroke-linecap="round"/>`}</g>`; }).join('')}</g>`; });
+  const filtros = h.hilos.length ? `<div class="tipos" role="group" aria-label="Qué hilos ver">${[['', 'Todos', h.hilos.length], ['si', 'Abiertos', abiertos], ['no', 'Cerrados', h.hilos.length - abiertos]].map(([k, t, n]) => `<button data-a="verH" data-k="${k}" aria-pressed="${verH === k}">${t} ${n}</button>`).join('')}</div>${G.length ? `<select id="quienH" aria-label="Hilos de quién"><option value="">De cualquiera</option>${G.map(x => `<option value="${x.id}" ${x.id === quienH ? 'selected' : ''}>${esc(x.nombre)}</option>`).join('')}</select>` : ''}` : '';
+  $('#v').innerHTML = `<section class="telar"><div class="cab"><div><h1 class="gran">Telar</h1><p class="suave">${h.hilos.length ? `Un hilo es algo que abriste y tenés que cerrar.${chico ? '' : ' Tocá un cruce para decir que avanza o se cierra ahí.'}` : 'Lo que abriste y todavía no cerraste.'}</p></div>
+  <div class="fila"><button class="fuerte" data-a="abreHilo">Abrir un hilo</button>${filtros}${h.hilos.length && libreW / O.length < 150 ? `<button data-a="entera">${entera ? 'Ver de cerca' : 'Ver entero'}</button>` : ''}${h.hilos.length || conRamas() ? ordenes() : ''}</div></div>
+  ${L.length ? `<div class="marco" tabindex="0" aria-label="Telar, se desplaza de costado"><div class="pano" style="width:${fin + SE}px;height:${Y1 + 20}px"><div class="rotulos"><i style="width:${X0 - 10}px;height:${Y1 + 20}px"></i>${ro}</div><svg width="100%" height="100%"><defs><pattern id="trama" width="6" height="6" patternUnits="userSpaceOnUse"><path d="M0 1h3M3 4h3M1 3v3M4 0v3" stroke="var(--tinta)" stroke-opacity=".07"/></pattern></defs><rect x="${X0}" y="${Y0}" width="${fin - X0}" height="${Y1 - Y0}" fill="var(--hoja)"/><rect x="${X0}" y="${Y0}" width="${fin - X0}" height="${Y1 - Y0}" fill="url(#trama)"/>${s}</svg><div class="cabezas ${nums ? 'num' : ''}" style="height:${Y0 - 6}px"><i style="width:${X0}px"></i>${co}</div></div></div>`
+  : h.hilos.length ? '<p class="vacioT suave">Ningún hilo con ese filtro.</p>' : `<div class="vacioT"><svg viewBox="0 0 520 70" aria-hidden="true"><g fill="none" stroke="var(--hilo)" stroke-width="3" stroke-linecap="round"><path d="M16 35H330"/><path d="M330 35H486" stroke-dasharray="2 9"/><path d="M490 35c6 -12 14 -10 11 -2s-6 13 3 14"/><path d="M165 42l10 -14M325 42l10 -14" stroke-width="5"/></g><circle cx="16" cy="35" r="8" fill="var(--tela)" stroke="var(--hilo)" stroke-width="3"/></svg><p>Alguien descubre algo, promete algo, esconde algo: ahí se abre un hilo. Avanza cuando la historia lo retoma y se cierra cuando vos decís que esa idea terminó.</p><p class="suave">Podés abrirlo desde acá, o seleccionando la frase en el texto. Hilván no abre ni cierra ninguno por su cuenta.</p></div>`}</section>`; $('.marco')?.scrollTo(...tl);
 }
+// ---------- hilos: se abren, avanzan y se cierran ----------
+const ponPaso = (k, m) => { k.pasos.push({ id: id(), e: m.e, i: m.i, f: m.f, frase: m.frase }); toca(); }, cierraHilo = (k, m) => { k.fin = { e: m.e, i: m.i, f: m.f, frase: m.frase }; toca(); };
+function trasHilo() { if (vista === 'tela') tela(); else if (vista === 'escribir') { espejo(); margen(); } }
+function pideHilo(m, elige) {
+  sel = m; dialogo(`<h2>Abrir un hilo</h2>${m.frase ? `<p class="suave">«${esc(corta(m.frase, 160))}»</p>` : ''}<form id="nuevoHilo"><label for="nHilo">¿Qué queda abierto?</label><input type="text" id="nHilo" autocomplete="off" placeholder="Gaspar encontró la carta y no le dijo a nadie">${elige ? `<label for="eHilo" style="margin-top:14px">¿En qué escena?</label><select id="eHilo">${h.escenas.map(e => `<option value="${e.id}" ${e.id === m.e ? 'selected' : ''}>${esc(corta(nomEsc(e), 70))}</option>`).join('')}</select>` : ''}<div class="fila" style="margin-top:16px"><button class="fuerte">Abrir</button><button type="button" class="nada" data-a="cierra">Cancelar</button></div></form>`); $('#nHilo').focus();
+}
+const eligeHilo = (titulo, f) => { const cita = sel.frase, pos = k => h.escenas.indexOf(esc_(k.e)); paleta({ titulo, cita, pide: 'Buscar un hilo', lista: (q, mejor) => mejor(sueltos().sort((a, b) => pos(b) - pos(a)).map(k => ({ v: [k.nota, k.frase], t: nomHilo(k, 110), s: nomEsc(esc_(k.e)), f: () => f(k) })), 60) }); };
+function verHilo(i) {
+  const k = hiloDe(i); if (!k) return; const orde = m => h.escenas.indexOf(esc_(m.e)) * 1e7 + m.i, P = [...k.pasos].sort((a, b) => orde(a) - orde(b)), op = `<option value="">Elegí la escena</option>${h.escenas.map(e => `<option value="${e.id}">${esc(corta(nomEsc(e), 70))}</option>`).join('')}`;
+  const G = [...new Set(T.buscador(h.entes)([k.nota, ...todas(k).map(m => m.frase)].join('\n')).map(m => m.id))].map(ente);
+  const li = (m, q, b) => `<li><b>${q}</b> <button class="link" data-a="escena" data-id="${m.e}">${esc(corta(nomEsc(esc_(m.e)), 60))}</button>${b || ''}${m.frase ? m.rota ? `<p class="suave chico">«${esc(corta(m.frase, 160))}». Esa frase cambió en el texto.</p>` : `<button class="cita" data-a="ir" data-e="${m.e}" data-i="${m.i}" data-f="${m.f}">«${esc(corta(m.frase, 200))}»</button>` : ''}</li>`;
+  dialogo(`<label for="hN">${k.fin ? 'Hilo cerrado' : 'Hilo abierto'}</label><textarea id="hN" class="nomH" rows="2" data-hilo="${k.id}" lang="es" placeholder="¿Qué queda abierto?">${esc(k.nota)}</textarea>
+  <ul class="pasosH">${li(k, 'Se abre en')}${P.map(m => li(m, 'Avanza en', `<button class="link chico" data-a="sacaPaso" data-id="${k.id}" data-k="${m.id}">Sacar</button>`)).join('')}${k.fin ? li(k.fin, 'Se cierra en', `<button class="link chico" data-a="reabreV" data-id="${k.id}">Reabrir</button>`) : ''}</ul>
+  <div class="dosH"><div><label for="hA">Avanza en</label><select id="hA" data-avanza="${k.id}">${op}</select></div>${k.fin ? '' : `<div><label for="hC">Se cierra en</label><select id="hC" data-cierra="${k.id}">${op}</select></div>`}</div>
+  ${G.length ? `<div class="chips" style="margin-bottom:16px">${G.map(x => `<button class="link" data-a="verMundo" data-id="${x.id}"><span class="nombre" style="--c:var(--h${x.color})">${esc(x.nombre)}</span></button>`).join('')}</div>` : ''}<div class="fila"><button data-a="cierra">Listo</button><button class="nada" data-a="sueltaHilo" data-id="${k.id}">Borrar el hilo</button></div>`).classList.add('hiloV');
+}
+$('#dialogo').addEventListener('close', () => { if (h && $('#dialogo').classList.contains('hiloV')) { $('#dialogo').className = ''; trasHilo(); } });
 
 const ordenes = () => `<div class="tipos" role="group" aria-label="Cómo ver la tela">${[['lectura', 'Como se lee'], ['crono', 'Como pasó'], ...(conRamas() ? [['ramas', 'Los caminos']] : [])].map(([k, t]) => `<button data-a="orden" data-o="${k}" aria-pressed="${orden === k}">${t}</button>`).join('')}</div>`;
 
@@ -430,8 +452,8 @@ let sigo = '';
 function repasar() {
   const N = h.escenas.filter(e => T.palabras(e.texto)), en = new Map(h.entes.map(x => [x, N.filter(e => menciones(e).some(m => m.id === x.id))]));
   const voces = [...new Set(N.map(narra).filter(Boolean))].map(v => ({ v, L: N.filter(e => narra(e) === v) })).sort((a, b) => b.L.length - a.L.length);
-  const calla = ({ v, L }) => h.entes.filter(x => x !== v && x.tipo === 'persona' && en.get(x).length > 2 && !en.get(x).some(e => L.includes(e))), a = x => `<button class="link" data-a="verMundo" data-id="${x.id}">${esc(x.nombre)}</button>`;
-  const mudas = N.filter(e => !narra(e) && e.narra !== 'nadie'), claro = mudas.length <= N.length / 5, gente = h.entes.filter(x => x.tipo === 'persona').sort((p, q) => p.nombre.localeCompare(q.nombre)), abierto = $('#mudas')?.open;
+  const calla = ({ v, L }) => h.entes.filter(x => x !== v && tiene(x, 'persona') && en.get(x).length > 2 && !en.get(x).some(e => L.includes(e))), a = x => `<button class="link" data-a="verMundo" data-id="${x.id}">${esc(x.nombre)}</button>`;
+  const mudas = N.filter(e => !narra(e) && e.narra !== 'nadie'), claro = mudas.length <= N.length / 5, gente = h.entes.filter(x => tiene(x, 'persona')).sort((p, q) => p.nombre.localeCompare(q.nombre)), abierto = $('#mudas')?.open;
   const lejos = Math.max(3, Math.round(N.length / 6)), atras = h.entes.map(x => ({ x, L: en.get(x) })).filter(o => o.L.length > 1).map(o => ({ ...o, u: o.L[o.L.length - 1] })).map(o => ({ ...o, d: N.length - 1 - N.indexOf(o.u) })).filter(o => o.d >= lejos).sort((p, q) => q.L.length - p.L.length).slice(0, 12);
   const huecos = h.escenas.flatMap(e => T.huecos(e.texto).map(u => ({ ...u, e })));
   const nada = !atras.length && !huecos.length && !voces.length;
@@ -501,7 +523,8 @@ const ACCIONES = () => [
 function halla(q) {
   const b = T.llana(q.trim()), pts = t => { const x = T.llana(t), i = x.indexOf(b); return i < 0 ? 0 : i === 0 ? 3 : /[\p{L}\p{N}]/u.test(x[i - 1]) ? 1 : 2; };
   const mejor = (L, n) => L.map(x => ({ x, p: b ? Math.max(...x.v.map(pts)) : 1 })).filter(o => o.p).sort((a, c) => c.p - a.p).slice(0, n).map(o => o.x);
-  const E = h.escenas.map((e, i) => ({ g: 'Escenas', id: e.id, v: [nomEsc(e), e.cuando], t: nomEsc(e), s: e.cuando || `${i + 1} de ${h.escenas.length}`, f: () => A.escena({ id: e.id }) })), P = h.entes.map(e => ({ g: 'Nombres', id: e.id, v: [e.nombre, ...e.otros], t: e.nombre, s: TIPOS[e.tipo][0], c: e.color, f: () => A.verMundo({ id: e.id }) }));
+  if (pal.lista) return pal.lista(q, mejor);
+  const E = h.escenas.map((e, i) => ({ g: 'Escenas', id: e.id, v: [nomEsc(e), e.cuando], t: nomEsc(e), s: e.cuando || `${i + 1} de ${h.escenas.length}`, f: () => A.escena({ id: e.id }) })), P = h.entes.map(e => ({ g: 'Nombres', id: e.id, v: [e.nombre, ...e.otros, ...e.tags.map(t => etq(t).nombre)], t: e.nombre, s: dicen(e), c: e.color, f: () => A.verMundo({ id: e.id }) }));
   if (pal.elige) { const o = pal.primero || [], L = mejor([...P].sort((a, c) => o.includes(c.id) - o.includes(a.id)).filter(x => x.id !== pal.menos), 60); return L.map(x => ({ ...x, g: '', f: () => pal.elige(x.id) })); }
   const H = ACCIONES().map(a => ({ g: 'Hacer', v: [a.t, a.s || ''], ...a }));
   if (!b) return [...recientes.map(i => [...E, ...P].find(x => x.id === i)).filter(x => x && !(vista === 'escribir' && x.id === act)).slice(0, 5).map(x => ({ ...x, g: 'Donde estuviste' })), ...H];
@@ -559,8 +582,8 @@ const A = {
   recorrer: () => { paso = [h.escenas[0].id]; vista = 'leer'; pinta(); scrollTo(0, 0); }, toma: d => { paso.push(d.id); recorre(); scrollTo(0, 0); $('.recorre h1').focus({ preventScroll: true }); },
   atras: () => { paso.pop(); recorre(); scrollTo(0, 0); }, desdeCero: () => { paso = [h.escenas[0].id]; recorre(); scrollTo(0, 0); }, todoTexto: () => { paso = null; leer(); scrollTo(0, 0); },
   vista: d => { if (d.v === vista && d.v !== 'mundo') return scrollTo({ top: 0, behavior: 'smooth' }); if (d.v === 'mundo') enMundo = vista === 'mundo' ? null : foco && !enMundo ? foco : enMundo; vista = d.v; document.body.classList.remove('sola'); pinta(); scrollTo(0, vista === 'escribir' ? lugar[act] || 0 : 0); },
-  escena: d => { vista = 'escribir'; if (act !== d.id) pregN = 0; act = d.id; pinta(); scrollTo(0, lugar[act] || 0); },
-  volver: () => history.back(), paleta: () => paleta(), opcion: d => { const x = pal.L[d.i]; cierra(); x?.f(); }, ir: d => ir(d.e, +d.i, +d.f),
+  escena: d => { cierra(); vista = 'escribir'; if (act !== d.id) pregN = 0; act = d.id; pinta(); scrollTo(0, lugar[act] || 0); },
+  volver: () => history.back(), paleta: () => paleta(), opcion: d => { const x = pal.L[d.i]; cierra(); x?.f(); }, ir: d => { cierra(); ir(d.e, +d.i, +d.f); },
   nuevaEscena: () => { const e = nuevaEscena(), k = h.escenas.findIndex(x => x.id === act), de = h.escenas[k]; if (de.fin || de.salidas.length) { e.fin = true; de.fin = false; } h.escenas.splice(k + 1, 0, e); h.crono.splice(h.crono.indexOf(act) + 1, 0, e.id); act = e.id; pregN = 0; toca(); pinta(); scrollTo(0, 0); $('#tEsc').focus(); },
   sola: () => { document.body.classList.toggle('sola'); $('#texto').focus({ preventScroll: true }); },
   panel: d => { const t = $('.taller'); if (ancha.matches) { fuera[d.p] = fuera[d.p] ? 0 : 1; try { localStorage.hilvanPaneles = JSON.stringify(fuera); } catch {} altoTras(); return; }
@@ -571,27 +594,39 @@ const A = {
       for (const m of marcasDe(e)) if (m.i >= d) { m.e = n.id; m.i -= d; m.f -= d; } else if (m.f > c) { m.f = c; m.frase = e.texto.slice(m.i, c); if (!m.frase) m.rota = true; } e.texto = e.texto.slice(0, c).trimEnd(); for (const m of marcasDe(e)) if (m.f > e.texto.length) { m.f = e.texto.length; if (m.i >= m.f) m.rota = true; else m.frase = e.texto.slice(m.i, m.f); } act = n.id; }); },
   une: q => { cierra(); conVuelta('Escenas unidas.', () => { const k = h.escenas.findIndex(e => e.id === q.id), a = h.escenas[k - 1], b = h.escenas[k], sep = a.texto && b.texto ? '\n\n' : '', d = a.texto.length + sep.length; for (const m of marcasDe(b)) { m.e = a.id; m.i += d; m.f += d; } a.texto += sep + b.texto; a.titulo ||= b.titulo; a.cuando ||= b.cuando; a.narra ||= b.narra; a.salidas = [...a.salidas, ...b.salidas].filter(s => s.a !== b.id && s.a !== a.id); a.fin = b.fin && !a.salidas.length; h.escenas.forEach(x => x.salidas.forEach(s => { if (s.a === b.id) s.a = a.id; })); h.escenas.splice(k, 1); h.crono = h.crono.filter(i => i !== b.id); act = a.id; }); },
   sube: d => corre(d.id, -1), baja: d => corre(d.id, 2),
-  borraEscena: d => { cierra(); conVuelta('Escena borrada.', () => { const i = d.id, k = h.escenas.findIndex(e => e.id === i); h.escenas.splice(k, 1); h.escenas.forEach(e => e.salidas.forEach(s => { if (s.a === i) s.a = null; })); if (!h.escenas.length) h.escenas.push(nuevaEscena()); h.crono = h.crono.filter(x => x !== i); h.escenas.forEach(e => h.crono.includes(e.id) || h.crono.push(e.id)); h.hilos = h.hilos.filter(x => x.e !== i); h.hilos.forEach(x => { if (x.fin?.e === i) x.fin = null; }); h.datos = h.datos.filter(x => x.e !== i); if (act === i) act = h.escenas[Math.max(0, k - 1)].id; }); },
+  borraEscena: d => { cierra(); conVuelta('Escena borrada.', () => { const i = d.id, k = h.escenas.findIndex(e => e.id === i); h.escenas.splice(k, 1); h.escenas.forEach(e => e.salidas.forEach(s => { if (s.a === i) s.a = null; })); if (!h.escenas.length) h.escenas.push(nuevaEscena()); h.crono = h.crono.filter(x => x !== i); h.escenas.forEach(e => h.crono.includes(e.id) || h.crono.push(e.id)); h.hilos.forEach(x => { x.pasos = x.pasos.filter(m => m.e !== i); if (x.fin?.e === i) x.fin = null; if (x.e === i && x.pasos.length) { const { id: _, rota, ...m } = x.pasos.shift(); delete x.rota; Object.assign(x, m); } }); h.hilos = h.hilos.filter(x => x.e !== i); h.datos = h.datos.filter(x => x.e !== i); if (act === i) act = h.escenas[Math.max(0, k - 1)].id; }); },
   // margen
   ficha: d => { foco = d.id; document.activeElement?.blur(); margen(); $('#margen').scrollTop = 0; }, cierraFicha: () => { foco = null; margen(); },
-  verMundo: d => { if (vista === 'mundo' && !enMundo) yLista = scrollY; enMundo = d.id; if (vista !== 'mundo') { vista = 'mundo'; pinta(); } else mundo(); scrollTo(0, 0); }, alMundo: () => { enMundo = null; mundo(); scrollTo(0, yLista); },
+  verMundo: d => { cierra(); if (vista === 'mundo' && !enMundo) yLista = scrollY; enMundo = d.id; if (vista !== 'mundo') { vista = 'mundo'; pinta(); } else mundo(); scrollTo(0, 0); }, alMundo: () => { enMundo = null; mundo(); scrollTo(0, yLista); },
   sumaEste: () => { const n = filtro.trim(); if (!n) return; filtro = ''; sumaA(n); },
   verNuevo: (d, b) => { const n = nuevos().find(x => x.nombre === b.closest('[data-n]').dataset.n), p = n && primera(n); if (p) ir(p.e, p.i, p.f); },
-  menuNuevo: (d, b) => { const n = b.closest('[data-n]').dataset.n; menuEn(b, `<div data-n="${esc(n)}">${Object.entries(TIPOS).map(([k, v]) => `<button data-a="suma" data-t="${k}">${k === 'otro' ? 'Otra cosa' : v[0]}</button>`).join('')}${h.entes.length ? '<button data-a="otroNombre">Es otro nombre de…</button>' : ''}<button data-a="ignora">No es nada</button></div>`); },
+  menuNuevo: (d, b) => { const n = b.closest('[data-n]').dataset.n; menuEn(b, `<div data-n="${esc(n)}">${h.etiquetas.slice(0, 10).map(t => `<button data-a="suma" data-t="${t.id}">${esc(t.nombre)}</button>`).join('')}<button data-a="sumaOtra">Otra etiqueta…</button><hr>${h.entes.length ? '<button data-a="otroNombre">Es otro nombre de…</button>' : ''}<button data-a="ignora">No es nada</button></div>`); },
   otroNombre: (d, b) => { const n = b.closest('[data-n]').dataset.n; paleta({ titulo: `¿De quién es «${esc(n)}»?`, pide: 'Buscar un nombre', primero: enEscena(esc_(act)).map(x => x.id), elige: i => { esOtro(n, i); tras(); avisa(`${n} es ${ente(i).nombre}.`); } }); },
   verFicha: d => { $('#flota').hidden = true; foco = d.id; if (!seVe()) { document.activeElement?.blur(); A.panel({ p: 'margen' }); } margen(); $('#margen').scrollTop = 0; },
   suma: (d, b) => { const n = b.closest('[data-n]').dataset.n, c = nuevos().find(x => x.nombre === n); suma(n, d.t, c?.otros || []); tras(); }, esEl: (d, b) => { esOtro(b.closest('[data-n]').dataset.n, d.id); tras(); },
   ignora: (d, b) => { h.ignorados.push(b.closest('[data-n]').dataset.n); toca(); tras(); }, aproposito: d => { h.ignorados.push(d.k); toca(); margen(); }, todos: sumaTodos,
-  sueltaHilo: d => conVuelta('Hilo olvidado.', () => h.hilos = h.hilos.filter(k => k.id !== d.id)),
+  sueltaHilo: d => { cierra(); conVuelta('Hilo borrado. El texto sigue igual.', () => h.hilos = h.hilos.filter(k => k.id !== d.id)); },
+  verHilo: d => verHilo(d.id),
+  menuHilo: (d, b) => { const k = hiloDe(d.id), o = (a, t, s) => `<button data-a="${a}" data-id="${d.id}" data-e="${d.e}">${t}${s ? `<small>${s}</small>` : ''}</button>`, M = todas(k).filter(m => m.e === d.e), donde = esc(corta(nomEsc(esc_(d.e)), 50)); menuEn(b, `<p class="suave chico">${donde}</p>${k.fin?.e === d.e ? o('reabre', 'Reabrir', 'Todavía no se resolvió') : k.fin ? o('cierraEn', 'Se cierra acá, no donde decía') : o('cierraEn', 'Se cierra acá')}${M.length ? '' : o('avanzaEn', 'Avanza acá')}${o('verHilo', 'Ver el hilo entero')}${vista === 'tela' ? `<button data-a="escena" data-id="${d.e}">Ir a la escena</button>` : ''}`); },
+  avanzaEn: d => { ponPaso(hiloDe(d.id), { e: d.e, i: 0, f: 0, frase: '' }); trasHilo(); }, cierraEn: d => { cierraHilo(hiloDe(d.id), { e: d.e, i: 0, f: 0, frase: '' }); trasHilo(); avisa('Hilo cerrado.'); }, reabre: d => { hiloDe(d.id).fin = null; toca(); trasHilo(); },
+  sacaPaso: d => { const k = hiloDe(d.id); k.pasos = k.pasos.filter(m => m.id !== d.k); toca(); verHilo(d.id); }, abreHilo: d => pideHilo({ e: d.e || act, i: 0, f: 0, frase: '' }, true),
+  hiloSi: () => { const n = $('#nHilo').value.trim(), m = { ...sel }; if ($('#eHilo')) m.e = $('#eHilo').value; if (!n && !m.frase) return $('#nHilo').focus(); const k = { id: id(), ...m, nota: n, pasos: [], fin: null }; h.hilos.push(k); toca(); cierra(); trasHilo(); avisa('Hilo abierto. Queda a la vista hasta que lo cierres.'); },
+  reabreV: d => { hiloDe(d.id).fin = null; toca(); verHilo(d.id); }, verH: d => { verH = d.k; tela(); },
   trabado: () => { pregN++; pregunta(); }, destrabado: () => { pregN = 0; margen(); $('#texto').focus(); },
   segun: d => { segun = d.id; vista === 'mundo' ? derecha() : rastro(); }, sigue: () => sigueA(marcaSel().frase),
-  tipo: d => { ente(d.id).tipo = d.t; toca(); refresca(); },
+  tag: d => { const x = ente(d.id); x.tags = tiene(x, d.t) ? x.tags.filter(t => t !== d.t) : [...x.tags, d.t]; toca(); const y = scrollY; refresca(); scrollTo(0, y); $(`[data-a=tag][data-t="${d.t}"]`)?.focus({ preventScroll: true }); },
+  otraTag: d => eligeTag(`¿Qué es ${esc(ente(d.id).nombre)}?`, t => { const x = ente(d.id); if (!tiene(x, t)) x.tags.push(t); toca(); refresca(); }),
+  sumaOtra: (d, b) => { const n = b.closest('[data-n]').dataset.n, c = nuevos().find(x => x.nombre === n); eligeTag(`¿Qué es «${esc(n)}»?`, t => { suma(n, t, c?.otros || []); tras(); }); },
+  pliega: d => { plegados.has(d.t) ? plegados.delete(d.t) : plegados.add(d.t); lista(); $(`.pliega[data-t="${d.t}"]`).focus({ preventScroll: true }); },
+  menuEtq: (d, b) => { const k = h.etiquetas.findIndex(t => t.id === d.t); menuEn(b, `${k ? `<button data-a="muevetq" data-t="${d.t}" data-k="-1">Subir</button>` : ''}${k < h.etiquetas.length - 1 ? `<button data-a="muevetq" data-t="${d.t}" data-k="1">Bajar</button>` : ''}${FIJAS.includes(d.t) ? '<button disabled>No se puede sacar<small>Hilván la usa al reconocer nombres. Sí podés cambiarle el nombre.</small></button>' : `<button data-a="sacaEtq" data-t="${d.t}">Sacar la etiqueta<small>Los nombres que la tienen se quedan.</small></button>`}`); },
+  muevetq: d => { const L = h.etiquetas, k = L.findIndex(t => t.id === d.t), [t] = L.splice(k, 1); L.splice(k + +d.k, 0, t); toca(); tras(); },
+  sacaEtq: d => conVuelta(`Etiqueta ${etq(d.t).nombre} sacada.`, () => { h.etiquetas = h.etiquetas.filter(t => t.id !== d.t); h.entes.forEach(e => { e.tags = e.tags.filter(t => t !== d.t); }); }),
   fija: d => { const e = esc_(d.e); h.datos.push({ id: id(), ente: d.id, e: d.e, i: +d.i, f: +d.f, frase: e.texto.slice(+d.i, +d.f) }); toca(); refresca(); }, desfija: d => { h.datos = h.datos.filter(x => x.id !== d.id); toca(); refresca(); },
   borraEnte: d => { enMundo = null; if (foco === d.id) foco = null; conVuelta('Ya no está en el mundo. El texto sigue igual.', () => { h.entes = h.entes.filter(e => e.id !== d.id); h.datos = h.datos.filter(x => x.ente !== d.id); h.escenas.forEach(e => { if (e.narra === d.id) e.narra = ''; }); }); },
   // selección
-  hilo: () => { sel = marcaSel(); h.hilos.push({ id: id(), ...sel, nota: '', fin: null }); trasMarca(); avisa('Hilo suelto. Queda en el margen hasta que lo ates.'); },
-  ata: () => { sel = marcaSel(); dialogo(`<h2>¿Qué hilo se resuelve acá?</h2><p class="suave">«${esc(corta(sel.frase, 140))}»</p><div class="lista">${sueltos().map(k => `<button data-a="ataSi" data-id="${k.id}">«${esc(corta(k.frase, 100))}»<small>${esc(k.nota || nomEsc(esc_(k.e)))}</small></button>`).join('')}</div><button data-a="cierra">Cancelar</button>`); },
-  ataSi: d => { h.hilos.find(k => k.id === d.id).fin = sel; trasMarca(); avisa('Atado.'); },
+  hilo: () => { sel = marcaSel(); $('#flota').hidden = true; pideHilo(sel); },
+  sigueHilo: () => { sel = marcaSel(); eligeHilo('¿Qué hilo avanza acá?', k => { ponPaso(k, sel); trasMarca(); avisa('Sumado al hilo.'); }); },
+  ata: () => { sel = marcaSel(); eligeHilo('¿Qué hilo se cierra acá?', k => { cierraHilo(k, sel); trasMarca(); avisa('Hilo cerrado.'); }); },
   anota: () => { sel = marcaSel(); paleta({ titulo: '¿De quién habla?', cita: sel.frase, pide: 'Buscar un nombre', primero: enEscena(esc_(act)).map(x => x.id), elige: i => { h.datos.push({ id: id(), ente: i, ...sel }); foco = i; trasMarca(); } }); },
   esNombre: () => { sel = marcaSel(); const e = suma(sel.frase, 'persona'); foco = e.id; trasMarca(); },
   // mundo, tela
@@ -619,7 +654,7 @@ function tras() { if (vista === 'mundo') { const y = scrollY; mundo(); scrollTo(
 function sumaA(n) { const ya = h.entes.find(x => T.llana(x.nombre) === T.llana(n)), tipo = T.candidatos([`Fue a ${n}.`], [], [])[0]?.tipo || 'persona'; enMundo = (ya || suma(n, tipo)).id; mundo(); scrollTo(0, 0); $('#der textarea').focus(); }
 function refresca() { document.activeElement?.blur(); if (vista === 'mundo') mundo(); else { espejo(); margen(); } }
 document.addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (b && !b.disabled) { if (b.closest('#menu')) menuFuera(); if (b.closest('#dialogo') && b.dataset.a !== 'cierra' && b.dataset.a.match(/^(word|copia)$/)) cierra(); A[b.dataset.a]({ ...b.dataset }, b); } else if (e.target.id === 'texto') tocaTexto(); });
-document.addEventListener('submit', e => { e.preventDefault(); if (e.target.id === 'nuevoEnte') { const p = $('#lista [data-id]:not([data-id=nuevos])'); if (!filtro.trim()) return; if ($('.sumaEste') && !p) A.sumaEste(); else if (p) { filtro = ''; A.verMundo({ id: p.dataset.id }); } } });
+document.addEventListener('submit', e => { e.preventDefault(); if (e.target.id === 'nuevaEtq') { const n = $('#nEtq').value.trim(); if (!n) return; creaTag(n); mundo(); $('#nEtq').focus(); } if (e.target.id === 'nuevoHilo') return A.hiloSi(); if (e.target.id === 'nuevoEnte') { const p = $('#lista [data-id]:not([data-id=nuevos])'); if (!filtro.trim()) return; if ($('.sumaEste') && !p) A.sumaEste(); else if (p) { filtro = ''; A.verMundo({ id: p.dataset.id }); } } });
 $('#archivo').addEventListener('change', e => { const a = e.target.files[0]; e.target.value = ''; cierra(); if (a) trae(a); });
 addEventListener('dragover', e => { if (e.dataTransfer?.types.includes('Files')) e.preventDefault(); });
 addEventListener('drop', e => { const a = e.dataTransfer?.files[0]; if (a) { e.preventDefault(); cierra(); trae(a); } });
@@ -640,7 +675,7 @@ document.addEventListener('input', e => {
   else if (c.id === 'nEnte') { filtro = c.value; lista(); }
   else if (c.id === 'busca') { busca = c.value; riel(); }
   else if (d.salida && c.type === 'text') { esc_(act).salidas.find(k => k.id === d.salida).texto = c.value; toca(); }
-  else if (d.hilo) { h.hilos.find(k => k.id === d.hilo).nota = c.value; toca(); }
+  else if (d.hilo) { hiloDe(d.hilo).nota = c.value; toca(); }
   else if (d.c === 'nota') { ente(d.ente).nota = c.value; toca(); }
 });
 document.addEventListener('change', e => {
@@ -651,8 +686,14 @@ document.addEventListener('change', e => {
     else s.a = c.value || null;
     toca(); caminos(); riel(); return;
   }
+  if (c.id === 'quienH') { quienH = c.value; return tela(); }
+  if (d.cierra && c.value) { cierraHilo(hiloDe(d.cierra), { e: c.value, i: 0, f: 0, frase: '' }); return verHilo(d.cierra); }
+  if (d.avanza && c.value) { ponPaso(hiloDe(d.avanza), { e: c.value, i: 0, f: 0, frase: '' }); return verHilo(d.avanza); }
   if (c.id === 'quien') { esc_(act).narra = c.value; toca(); c.blur(); quien(); margen(); return; }
   if (d.muda) { const k = [...document.querySelectorAll('[data-muda]')].indexOf(c), y = scrollY; esc_(d.muda).narra = c.value; toca(); repasar(); scrollTo(0, y); const S = document.querySelectorAll('[data-muda]'); (S[k] || S[k - 1] || $('.repasa h1')).focus({ preventScroll: true }); return; }
+  if (d.etq) { const t = etq(d.etq), n = c.value.trim(), ya = n && h.etiquetas.find(o => o !== t && T.llana(o.nombre) === T.llana(n)); if (!n) return c.value = t.nombre;
+    if (ya) { if (FIJAS.includes(t.id)) { c.value = t.nombre; return avisa(`Ya hay una etiqueta ${ya.nombre}.`); } const a = ya.id; return conVuelta(`${t.nombre} se unió con ${ya.nombre}.`, () => { h.etiquetas = h.etiquetas.filter(o => o.id !== t.id); h.entes.forEach(e => { if (tiene(e, t.id)) e.tags = [...new Set(e.tags.map(o => o === t.id ? a : o))]; }); }); }
+    t.nombre = n; toca(); lista(); return; }
   if (!d.ente) return; const x = ente(d.ente); if (!x) return;
   if (d.c === 'otros') { x.otros = [...new Set(c.value.split(',').map(s => s.trim()).filter(Boolean))]; const L = h.entes.filter(o => o !== x && x.otros.includes(o.nombre)); if (L.length) { c.blur(); return conVuelta(`${L.map(o => o.nombre).join(', ')} y ${x.nombre} ahora son una sola ficha.`, () => { const y = ente(d.ente); L.forEach(o => junta(y, ente(o.id))); }); } toca(); espejo(); }
   if (d.c === 'nombre') { const n = c.value.trim(), v = x.nombre; if (!n) { c.value = v; return; } if (n === v) return; x.nombre = n; x.otros = x.otros.filter(o => o !== n); const veces = h.escenas.reduce((a, s) => a + T.buscador([{ id: 1, nombre: v }])(s.texto).length, 0); if (veces) x.otros.push(v); toca(); espejo(); if (veces) avisa(`En el texto dice ${v} ${plural(veces, 'vez', 'veces')}.`, 'Cambiarlo en todo', () => cambiaNombre(x.id, v, n)); if (vista === 'mundo') setTimeout(mundo); }
@@ -667,7 +708,7 @@ document.addEventListener('selectionchange', () => { const c = document.activeEl
 function flota() {
   const f = $('#flota'), c = $('#texto'); if (!c || document.activeElement !== c || c.selectionStart === c.selectionEnd || !c.value.slice(c.selectionStart, c.selectionEnd).trim()) { if (!f.contains(document.activeElement) && !(c && f.dataset.en === String(c.selectionStart) && c.selectionStart === c.selectionEnd)) f.hidden = true; return; } delete f.dataset.en;
   const t = c.value.slice(c.selectionStart, c.selectionEnd).trim(), corto = /^[^.,;:!?¡¿\n]{2,40}$/.test(t) && t.split(' ').length < 5 && !h.entes.some(e => e.nombre === t || e.otros.includes(t));
-  f.innerHTML = `<button data-a="hilo">Dejar un hilo</button>${sueltos().length ? '<button data-a="ata">Atar un hilo</button>' : ''}${h.entes.length ? '<button data-a="anota">Fijar en una ficha</button>' : ''}${corto ? '<button data-a="esNombre">Es un nombre</button>' : ''}${t.length > 2 && t.length < 40 && !t.includes('\n') ? '<button data-a="sigue">Ver dónde más</button>' : ''}`; f.hidden = false;
+  f.innerHTML = `<button data-a="hilo">Abrir un hilo</button>${sueltos().length ? '<button data-a="sigueHilo">Avanza un hilo</button><button data-a="ata">Cierra un hilo</button>' : ''}${h.entes.length ? '<button data-a="anota">Fijar en una ficha</button>' : ''}${corto ? '<button data-a="esNombre">Es un nombre</button>' : ''}${t.length > 2 && t.length < 40 && !t.includes('\n') ? '<button data-a="sigue">Ver dónde más</button>' : ''}`; f.hidden = false;
   const r = rango(c.selectionStart, c.selectionEnd).getBoundingClientRect(), abajo = innerWidth <= 940 || r.top < 120; f.style.left = Math.max(8, Math.min(innerWidth - f.offsetWidth - 16, r.left)) + 'px'; f.style.top = scrollY + (abajo ? r.bottom + 12 : r.top - f.offsetHeight - 8) + 'px';
 }
 $('#flota').addEventListener('pointerdown', e => e.preventDefault());
